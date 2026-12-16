@@ -14,7 +14,8 @@ import {validMusicProviderAccountCommand,validMusicProviderAccountMessage} from 
 import {validMusicFontCommand,validMusicFontMessage} from './music-font-query.js';
 import {validMusicFontAssetCommand,validMusicFontAssetMessage} from './music-font-asset-query.js';
 import {validMusicOnlineCommand,validMusicOnlineMessage} from './music-online.js';
-import {validMusicLibraryCommand,validMusicLibraryMessage} from './music-library.js';
+import {validMusicLibraryCommand,validMusicLibraryMessage,validMusicImportMessage} from './music-library.js';
+import {validMusicNasCommand,validMusicNasMessage} from './music-nas.js';
 import {validMusicDesktopCommand,validMusicDesktopMessage} from './music-desktop.js';
 import {validNotesCommand,validNotesMessage} from './notes.js';
 import {validRadialShortcut,validRadialState} from './radial.js';
@@ -31,7 +32,8 @@ const clockMaterials = ["none", ...materials];
 // The calendar also has an opaque "solid" panel.
 const calendarMaterials = [...materials, "solid"];
 const cities = ["auto","beijing","shanghai","guangzhou","shenzhen","hangzhou","chengdu","wuhan","nanjing","zhengzhou"];
-const validWeatherCity = value => cities.includes(value) || isGeoWeatherCity(value);
+// "custom" is a hand-picked address saved by an older build; new picks arrive as geo ids.
+const validWeatherCity = value => cities.includes(value) || value === "custom" || isGeoWeatherCity(value);
 const taskbarErrors = ["","load","save","busy","unsupported","missing-payload","payload-integrity","conflict",
   "discover","read-appearance","apply-appearance","read-auto-hide","apply-auto-hide","core-start",
   "core-exited","core-stop","cancelled","recovery","watch","system-effects-disabled","runtime","read-visibility","apply-visibility","framework-install","core-access-denied",
@@ -78,7 +80,7 @@ export function validWallpaperMediaUrl(value, allowEmpty = false) {
 }
 function validWallpaperState(m) {
   if (!exactKeys(m,["version","type","revision","status","error","loadStatus","playerAvailable",
-    "catalogStatus","catalogError","displays","download","pauseFullscreen"],["catalog","library","likedIds","downloadQueue"])) return false;
+    "catalogStatus","catalogError","displays","download","pauseFullscreen"],["catalog","library","likedIds","downloadQueue","weatherFollow","weatherDefault"])) return false;
   const text = value => typeof value === "string";
   const count = value => integerIn(value,0,Number.MAX_SAFE_INTEGER);
   if (!count(m.revision) || !["idle","busy"].includes(m.status) ||
@@ -86,6 +88,8 @@ function validWallpaperState(m) {
     !["idle","loading","ready","failed"].includes(m.catalogStatus) ||
     !text(m.error) || !text(m.catalogError) || typeof m.playerAvailable !== "boolean" ||
     typeof m.pauseFullscreen !== "boolean") return false;
+  if (Object.hasOwn(m,"weatherFollow") && typeof m.weatherFollow !== "boolean") return false;
+  if (Object.hasOwn(m,"weatherDefault") && typeof m.weatherDefault !== "string") return false;
   const unique = (items, valid) => Array.isArray(items) && items.every(valid) &&
     new Set(items.map(item=>item.id)).size === items.length;
   const media = item => wallpaperId(item.id) && text(item.title) &&
@@ -139,6 +143,7 @@ function validWallpaperCommand(action, fields) {
   if (action === "fit") return exactKeys(fields,["display","value"]) && wallpaperDisplay(fields.display) && ["cover","contain"].includes(fields.value);
   if (action === "volume") return exactKeys(fields,["display","value"]) && wallpaperDisplay(fields.display) && integerIn(fields.value,0,100);
   if (action === "pauseFullscreen") return exactKeys(fields,["value"]) && typeof fields.value === "boolean";
+  if (action === "weatherFollow") return exactKeys(fields,["value"]) && typeof fields.value === "boolean";
   return false;
 }
 const color = value => typeof value === "string" && /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/.test(value);
@@ -173,11 +178,12 @@ function validCalendarMessage(m) {
 }
 const musicMembershipBadges = ["qq-green-vip","qq-super-vip","netease-vip","netease-svip","kugou-vip"];
 const musicAudioQualities = ["standard","high","lossless","hires","jyeffect","sky","jymaster"];
-const musicTrack = value => exactKeys(value, ["id", "title", "artist", "album", "artwork", "duration"], ["source","vipRequired","membershipBadge"]) &&
+const musicTrack = value => exactKeys(value, ["id", "title", "artist", "album", "artwork", "duration"], ["source","vipRequired","membershipBadge","nas"]) &&
   typeof value.id === "string" && value.id.length > 0 && value.id.length <= 128 &&
   ["title", "artist", "album", "artwork"].every(key => typeof value[key] === "string" && value[key].length <= 262144) &&
   (value.source===undefined || typeof value.source==="string"&&value.source.length<=4096) &&
   (value.vipRequired===undefined || typeof value.vipRequired==="boolean") &&
+  (value.nas===undefined || typeof value.nas==="boolean") &&
   (value.membershipBadge===undefined || musicMembershipBadges.includes(value.membershipBadge)) &&
   Number.isFinite(value.duration) && value.duration >= 0 && value.duration <= 86400;
 const musicSession = value => Number.isSafeInteger(value) && value >= 0;
@@ -380,6 +386,8 @@ export function validHostMessage(m) {
   if (m.type === "music-provider-account-state") return validMusicProviderAccountMessage(m);
   if (m.type === "music-online-state") return validMusicOnlineMessage(m);
   if (m.type === "music-library-state") return validMusicLibraryMessage(m);
+  if (m.type === "music-library-import") return validMusicImportMessage(m);
+  if (m.type === "music-nas-state") return validMusicNasMessage(m);
   if (m.type === "music-desktop-state") return validMusicDesktopMessage(m);
   if (m.type === "notes-state") return validNotesMessage(m);
   if (m.type === "music-fonts-state") return validMusicFontMessage(m);
@@ -398,6 +406,12 @@ export function validHostMessage(m) {
       ["id","title","detail","fix"].every(key => typeof check[key] === "string" && check[key].length <= 2000)))) &&
     (!Object.hasOwn(m,"file") || (typeof m.file === "string" && m.file.length <= 260)) &&
     (!Object.hasOwn(m,"error") || (typeof m.error === "string" && m.error.length <= 240));
+  if (m.type === "log-page") return exactKeys(m,["version","type","records","hasMore","before"]) &&
+    Array.isArray(m.records) && m.records.length <= 200 && m.records.every(record =>
+      exactKeys(record,["time","level","module","text"]) &&
+      ["error","warn","info","debug"].includes(record.level) &&
+      ["time","module","text"].every(key => typeof record[key] === "string" && record[key].length <= 2048)) &&
+    typeof m.hasMore === "boolean" && typeof m.before === "string" && m.before.length <= 96;
   if (m.type === "wallpaper-state") return validWallpaperState(m);
   if (m.type === "wallpaper-engagement-state") return validWallpaperEngagement(m);
   if (m.type === "wallpaper-engagement-notice") return exactKeys(m,["version","type","id","error"]) &&
@@ -408,7 +422,7 @@ export function validHostMessage(m) {
     (!Object.hasOwn(m,"generation") || integerIn(m.generation,1,0xffffffff));
   if (m.type === "window") return typeof m.fullscreen === "boolean";
   if (m.type === "navigate") return m.page === "applicationSettings"
-    ? exactKeys(m,["version","type","page","section"]) && ["general","performance","user","autostart","diagnostics","support","about"].includes(m.section)
+    ? exactKeys(m,["version","type","page","section"]) && ["general","performance","logs","user","autostart","diagnostics","support","about"].includes(m.section)
     : m.page==='dynamicIsland'?exactKeys(m,['version','type','page'],['section'])&&
       (!Object.hasOwn(m,'section')||m.section==='notifications'||islandStyleWidgets.includes(m.section))
     : m.page==='radial'?exactKeys(m,['version','type','page'],['section'])&&
@@ -494,15 +508,23 @@ export function validHostMessage(m) {
     const required=[...widgetKeys,"city","loading","weatherError","cacheWriteFailed","hasWeather","systemLocation","instance","instances"];
     if(!validInstances(m))return false;
     const data=["source","fetchedAt","sourceUpdatedAt","validAt","remainingDay"];
-    if(!exactKeys(m,required,["style",...(m.hasWeather?[...data,"approximateLocation"]:[])]))return false;
+    if(!exactKeys(m,required,["style","place",...(m.hasWeather?[...data,"approximateLocation"]:[])]))return false;
     if(m.style!==undefined&&!["1","2","3","4"].includes(m.style))return false;
+    // A saved hand-picked address carries its own coordinates; every other city
+    // resolves through the bundled catalogue or the presets.
+    if((m.city==="custom")!==Object.hasOwn(m,"place"))return false;
+    if(m.place!==undefined&&(!exactKeys(m.place,["name","latitude","longitude","timezone"])||
+      typeof m.place.name!=="string"||!m.place.name||m.place.name.length>120||
+      typeof m.place.timezone!=="string"||!/^[A-Za-z0-9/_+.-]{1,64}$/.test(m.place.timezone)||
+      typeof m.place.latitude!=="number"||Math.abs(m.place.latitude)>90||
+      typeof m.place.longitude!=="number"||Math.abs(m.place.longitude)>180))return false;
     return validWidgetState(m,152) && validWeatherCity(m.city) &&
       ["loading","cacheWriteFailed","hasWeather"].every(key=>typeof m[key]==="boolean") &&
       ["","location","unavailable","retry-delayed","cancelled"].includes(m.weatherError) &&
       ["on","off","unknown"].includes(m.systemLocation) &&
       (!Object.hasOwn(m,"approximateLocation") || (m.city==="auto" && typeof m.approximateLocation==="boolean")) &&
       (!m.hasWeather || (data.every(key=>Object.hasOwn(m,key)) &&
-        ["qweather","met-norway"].includes(m.source) && typeof m.remainingDay==="boolean" &&
+        ["qweather","met-norway","open-meteo"].includes(m.source) && typeof m.remainingDay==="boolean" &&
         ["fetchedAt","sourceUpdatedAt","validAt"].every(key=>Number.isSafeInteger(m[key])&&m[key]>=0)));
   }
   if (m.type === "pomodoro-state") {
@@ -521,10 +543,12 @@ export function validHostMessage(m) {
       m.items.every(item=>exactKeys(item,["name","video"]) && typeof item.name==="string" && item.name.length<=260 && typeof item.video==="boolean");
   }
   if (m.type === "countdown-state") {
-    return exactKeys(m,[...widgetKeys,"style","color","accent","preset","title","date","yearly","mode","days","set","instance","instances"]) &&
+    return exactKeys(m,[...widgetKeys,"style","color","accent","preset","title","date","yearly","mode","lunar","lunarMonth","lunarDay","days","set","instance","instances"]) &&
       validInstances(m) && validWidgetState(m,152,152) && styleIn(m.style,countdownStyleCount) && hexColor(m.color) && hexColor(m.accent) &&
       countdownPresets.includes(m.preset) && typeof m.title==="string" && m.title.length<=200 && integerIn(m.date,0,2932896) &&
-      typeof m.yearly==="boolean" && ["down","up"].includes(m.mode) && Number.isSafeInteger(m.days) && typeof m.set==="boolean";
+      typeof m.yearly==="boolean" && ["down","up"].includes(m.mode) && typeof m.lunar==="boolean" &&
+      integerIn(m.lunarMonth,1,12) && integerIn(m.lunarDay,1,30) &&
+      Number.isSafeInteger(m.days) && typeof m.set==="boolean";
   }
   if (["performance-state","almanac-state","todayTodo-state"].includes(m.type)) {
     // The performance widget also reports its style and gauge colour, the
@@ -604,6 +628,19 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
         return false;
       }
     },
+    // One page of the runtime log owned by the shell, newest records first.
+    logPage({before = "", level = "all", module = "", limit = 200} = {}) {
+      if (typeof webview?.postMessage !== "function" || typeof before !== "string" || before.length > 96 ||
+          !["all", "error", "warn", "info", "debug"].includes(level) ||
+          typeof module !== "string" || module.length > 24 || !/^[A-Za-z0-9_-]*$/.test(module) ||
+          !Number.isInteger(limit) || limit < 1 || limit > 200) return false;
+      try {
+        webview.postMessage({version: 1, scope: "log", action: "page", before, level, module, limit});
+        return true;
+      } catch {
+        return false;
+      }
+    },
     // Creates diagnostics or opens the log folder and official troubleshooting guide.
     diagnosticReport(action, note = "") {
       if (!["create", "open-logs", "copy", "self-check", "open-help"].includes(action) || typeof note !== "string" || note.length > 1000 ||
@@ -632,6 +669,9 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
     },
     musicLibrary(action, fields = {}) {
       return postScoped('music-library',action,fields,validMusicLibraryCommand);
+    },
+    musicNas(action, fields = {}) {
+      return postScoped('music-nas',action,fields,validMusicNasCommand);
     },
     musicDesktop(action, fields = {}) {
       return postScoped('music-desktop',action,fields,validMusicDesktopCommand);
@@ -701,6 +741,22 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
           return false;
         }
       }
+      // A searched place: the host validates and saves it as the weather city.
+      if(kind==="weather"&&action==="place"&&parts.length===6) {
+        const [, , latitude, longitude, timezone, name]=parts;
+        const query=typeof name==="string"?name.trim():"";
+        if(!Number.isFinite(latitude)||Math.abs(latitude)>90||!Number.isFinite(longitude)||Math.abs(longitude)>180||
+          typeof timezone!=="string"||!/^[A-Za-z0-9/_+.-]{1,64}$/.test(timezone)||!query||query.length>120||
+          /[\u0000-\u001f\u007f]/.test(query)||typeof webview?.postMessage!=="function") return false;
+        const hex=Array.from(new TextEncoder().encode(query),byte=>byte.toString(16).padStart(2,"0")).join("");
+        if(hex.length>240) return false;
+        try {
+          webview.postMessage(["v1",kind,action,latitude.toFixed(4),longitude.toFixed(4),timezone,hex].join("|"));
+          return true;
+        } catch {
+          return false;
+        }
+      }
       const allowed =
         (kind === 'dynamicIsland' && ((parts.length===2 && ['reset','resetAppearance','expand','collapse','focus','stopFocus'].includes(action)) ||
           (parts.length===3 && ((['enabled','locked','hideFullscreen','topmost','hover','autoHide','autoPopupEnabled'].includes(action) && typeof value==='boolean') ||
@@ -764,7 +820,8 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
         (kind === "countdown" && ((parts.length === 2 && ["edit","color","accent"].includes(action)) || (parts.length === 3 &&
           ((action === "style" && styleIn(value,countdownStyleCount)) || (action === "preset" && countdownPresets.includes(value)) ||
            (action === "mode" && ["down","up"].includes(value)) || (action === "date" && integerIn(value,0,2932896)) ||
-           (["enabled","yearly"].includes(action) && typeof value === "boolean") || (action === "material" && materials.includes(value)))))) ||
+           (action === "lunarDate" && integerIn(value,101,1230)) ||
+           (["enabled","yearly","lunar"].includes(action) && typeof value === "boolean") || (action === "material" && materials.includes(value)))))) ||
         (kind === "performance" && action === "resource-snapshot" && parts.length === 2) ||
         (kind === "performance" && action === "style" && parts.length === 3 && ["1","2","3"].includes(value)) ||
         (["weather","performance","almanac","calendar","clock","spectrum","organizer","pomodoro","countdown","moments","todayTodo"].includes(kind) &&
@@ -781,7 +838,7 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
             (value==="barGap" && integerIn(parts[3],0,12)))))) ||
         (kind === "weather" && action === "refresh" && parts.length === 2) ||
         (kind === "weather" && action === "location-settings" && parts.length === 2) ||
-        (kind === "weather" && action === "city" && parts.length === 3 && validWeatherCity(value)) ||
+        (kind === "weather" && action === "city" && parts.length === 3 && validWeatherCity(value) && value !== "custom") ||
         (kind === "weather" && action === "style" && parts.length === 3 && ["1","2","3","4"].includes(value)) ||
         (kind === "organizer" && action === "rename" && parts.length === 2) ||
         (kind === "organizer" && action === "iconScale" && parts.length === 3 && integerIn(value,50,120)) ||
@@ -796,7 +853,8 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
            (action === "theme" && themes.includes(value)) || (action === "material" && calendarMaterials.includes(value)))) ||
         (kind === "window" &&
           parts.length === 2 &&
-          ["minimize", "maximize", "close", "drag", "dropzone-local", "dropzone-music", "dropzone-none"].includes(action)) ||
+          ["minimize", "maximize", "close", "drag", "dropzone-local", "dropzone-music", "dropzone-none",
+            "music-import-folder", "music-import-files"].includes(action)) ||
         (kind === "clock" &&
           parts.length === 3 &&
           ((action === "enabled" && typeof value === "boolean") ||

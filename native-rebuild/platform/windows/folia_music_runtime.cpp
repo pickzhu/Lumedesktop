@@ -292,6 +292,14 @@ void FoliaMusicRuntime::Prepare(const music::auth::Cancelled& cancelled,
     try { EnsureFoliaRuntime(ExecutableDirectory(), impl_->root, stop, phase); }
     catch (const std::exception& error) { RuntimeFailure(error, stop); }
 }
+void FoliaMusicRuntime::Warm(const music::auth::Cancelled& cancelled) {
+    const music::auth::Cancelled stop = [&] { return impl_->closed || (cancelled && cancelled()); };
+    std::unique_lock lock(impl_->startMutex, std::defer_lock);
+    while (!lock.try_lock_for(std::chrono::milliseconds(20))) music::auth::CheckCancelled(stop);
+    music::auth::CheckCancelled(stop);
+    // Same lazy path a real request takes, minus the request itself.
+    impl_->Start(stop);
+}
 bool FoliaMusicRuntime::SourceAllowed(std::string_view value) const {
     std::lock_guard lock(impl_->mutex);
     return !impl_->closed && impl_->Alive() && impl_->sources.count(std::string(value)) != 0;

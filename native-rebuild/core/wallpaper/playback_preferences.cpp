@@ -25,12 +25,13 @@ bool UnknownVersion(const std::string& text) {
     try {
         const auto json=Parse(text);
         return json.is_object()&&json.contains("version")&&
-            (!json["version"].is_number_integer()||json["version"]!=1);
+            (!json["version"].is_number_integer()||(json["version"]!=1&&json["version"]!=2));
     }catch(...){return false;}
 }
 }
 bool EncodePlaybackPreferences(const PlaybackPreferences& p,std::string& out) {
     if(p.displays.size()>32)return false;
+    if(!p.weatherDefault.empty()&&!IsSafeWallpaperId(p.weatherDefault))return false;
     try {
         Json displays=Json::array();std::set<std::uint64_t> ids;
         for(const auto& item:p.displays) {
@@ -39,7 +40,8 @@ bool EncodePlaybackPreferences(const PlaybackPreferences& p,std::string& out) {
             displays.push_back({{"display",std::to_string(item.display)},{"wallpaperId",item.wallpaperId},
                 {"paused",item.paused},{"volume",item.volume},{"fit",item.cover?"cover":"contain"}});
         }
-        const auto text=Json{{"version",1},{"pauseFullscreen",p.pauseFullscreen},{"displays",displays}}.dump();
+        const auto text=Json{{"version",2},{"pauseFullscreen",p.pauseFullscreen},{"weatherFollow",p.weatherFollow},
+            {"weatherDefault",p.weatherDefault},{"displays",displays}}.dump();
         if(text.size()>MaxBytes)return false;
         out=text;return true;
     }catch(...){return false;}
@@ -47,10 +49,23 @@ bool EncodePlaybackPreferences(const PlaybackPreferences& p,std::string& out) {
 bool DecodePlaybackPreferences(const std::string& text,PlaybackPreferences& out) {
     try {
         const auto json=Parse(text);
-        if(!json.is_object()||json.size()!=3||!json.contains("version")||!json["version"].is_number_integer()||
-            json["version"]!=1||!json.contains("pauseFullscreen")||!json["pauseFullscreen"].is_boolean()||
+        if(!json.is_object()||!json.contains("version")||!json["version"].is_number_integer()||
+            !json.contains("pauseFullscreen")||!json["pauseFullscreen"].is_boolean()||
             !json.contains("displays")||!json["displays"].is_array()||json["displays"].size()>32)return false;
+        const auto version=json["version"].get<int>();
+        // Version 1 had no weather fields; treat it as weather-following off.
+        if(version==1) {if(json.size()!=3)return false;}
+        else if(version==2) {
+            if(json.size()!=5||!json.contains("weatherFollow")||!json["weatherFollow"].is_boolean()||
+                !json.contains("weatherDefault")||!json["weatherDefault"].is_string())return false;
+        }
+        else return false;
         PlaybackPreferences result;result.pauseFullscreen=json["pauseFullscreen"].get<bool>();
+        if(version==2) {
+            result.weatherFollow=json["weatherFollow"].get<bool>();
+            result.weatherDefault=json["weatherDefault"].get<std::string>();
+            if(!result.weatherDefault.empty()&&!IsSafeWallpaperId(result.weatherDefault))return false;
+        }
         std::set<std::uint64_t> ids;
         for(const auto& value:json["displays"]) {
             if(!value.is_object()||value.size()!=5||!value.contains("display")||!value["display"].is_string()||

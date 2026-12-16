@@ -38,6 +38,8 @@ export function validApplicationSettingsCommand(action, fields) {
     return exact(fields, ["value"]) && ["dark-violet", "light-blue"].includes(fields.value);
   if (action === "updateReminders")
     return exact(fields, ["value"]) && typeof fields.value === "boolean";
+  if (action === "logLevel")
+    return exact(fields, ["value"]) && ["off", "error", "warn", "info", "debug"].includes(fields.value);
   if (action === "autostart")
     return exact(fields, ["value"]) && typeof fields.value === "boolean";
   return ["snapshot", "checkUpdate", "downloadUpdate", "installUpdate",
@@ -80,8 +82,12 @@ export function validApplicationSettingsState(message) {
   const keys=withScale?[...settingsKeys,'interfaceScale']:settingsKeys;
   const pathKeys=withScale?[...withPaths,'interfaceScale']:withPaths;
   const shapes=[settingsKeys,withPaths,keys,pathKeys];
-  const validShapes=hasTheme?shapes.map(shape=>[...shape,"uiTheme"]):shapes;
+  const themed=hasTheme?shapes.map(shape=>[...shape,"uiTheme"]):shapes;
+  // 日志级别随版本新增：旧状态没有这个键，两种形状都接受，存在时再校验取值。
+  const hasLogLevel=Object.hasOwn(message||{},"logLevel");
+  const validShapes=[...themed,...themed.map(shape=>[...shape,"logLevel"])];
   if (!validShapes.some(shape=>exact(message,shape))) return false;
+  if (hasLogLevel && !["off","error","warn","info","debug"].includes(message.logLevel)) return false;
   if (withScale && (!Number.isInteger(message.interfaceScale)||message.interfaceScale<50||message.interfaceScale>75))return false;
   for (const key of ["dataDirectory","wallpaperDirectory","pendingDataDirectory"])
     if (Object.hasOwn(message,key) && !text(message[key],32767)) return false;

@@ -18,8 +18,19 @@ export function validMusicBackgroundLoopbackUrl(value) {
 
 export function validMusicBackgroundThumbnailUrl(value) {
   if(value==='' || validMusicBackgroundLoopbackUrl(value))return true;
-  if(typeof value!=='string' || value.length>4096 || /[\u0000-\u0020\u007f\\#]/.test(value) ||
-    !/^https:\/\/(?:static\.lumedesktop\.com|lume-12345-1444884137\.cos\.ap-nanjing\.myqcloud\.com)\/lume\//.test(value))return false;
+  if(typeof value!=='string' || value.length>4096 || /[\u0000-\u0020\u007f\\#]/.test(value))return false;
+  // Lume's own wallpaper media directory is mapped to this virtual host, so a
+  // locally imported dynamic wallpaper can mirror its cover like an official one.
+  if(/^https:\/\/lume-wallpaper\.local\/[^?#]+\.(?:jpe?g|png|webp|gif)$/i.test(value)) {
+    try {
+      const url=new URL(value);
+      if(url.origin!=='https://lume-wallpaper.local' || url.pathname==='/')return false;
+      const path=url.pathname;
+      if(/%(?:2f|5c|25|3f|23)/i.test(path))return false;
+      return !decodeURIComponent(path).split('/').some(part=>part==='.' || part==='..');
+    } catch {return false;}
+  }
+  if(!/^https:\/\/(?:static\.lumedesktop\.com|lume-12345-1444884137\.cos\.ap-nanjing\.myqcloud\.com)\/lume\//.test(value))return false;
   try {
     const path=new URL(value).pathname;
     const original=value.slice(value.indexOf('/lume/')).split('?')[0];

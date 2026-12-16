@@ -1,12 +1,16 @@
 @import url("./music-provider-account.css");
 @import url("./music-playlist-selection.css");
 @import url("./music-wallpaper-gallery.css");
-.MusicBackgroundSetting { position: relative; }
+.MusicBackgroundSetting { position: relative; display: flex; flex-direction: column; gap: 16px; }
 .MusicBackgroundSourceMenu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 50; width: 192px; max-width: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid #ffffff1a; border-radius: 16px; background: rgba(0,0,0,.2); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: 0 20px 25px -5px #0002; }
 .MusicRoot .MusicBackgroundSourceMenu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border: 0; border-radius: 6px; background: transparent; color: #fff; text-align: left; font-size: 12px; }
 .MusicBackgroundSourceMenu button:hover { background: #ffffff1a; }
 .MusicBackgroundSourceMenu button[data-music-background-action="clear"] { color: #f87171; }
 .MusicBackgroundSourceMenu svg { width: 14px; height: 14px; flex-shrink: 0; }
+/* Follow-desktop switch: same pill as the other settings values, state in the label. */
+.MusicRoot .MusicSettingRow .MusicFollowButton { flex-shrink: 0; padding: 4px 12px; border: 0; border-radius: 8px; color: #fff; background: rgba(255,255,255,.2); font-size: 10px; font-weight: 700; cursor: pointer; }
+.MusicRoot .MusicSettingRow .MusicFollowButton[aria-checked="true"] { background: rgba(255,255,255,.38); }
+.MusicRoot .MusicSettingRow .MusicFollowButton:disabled { opacity: .5; cursor: default; }
 /* Geometry from MusicHomeNextLayout / Grid3D; materials from reference index.css. */
 .MusicRoot {
   --music-titlebar: 34px;
@@ -36,7 +40,7 @@
 .MusicRoot button:focus-visible, .MusicRoot input:focus-visible { outline: 2px solid rgba(255,255,255,.8); outline-offset: 2px; }
 .MusicRoot h1, .MusicRoot h2, .MusicRoot p { margin: 0; }
 .MusicIcon { display: block; flex: 0 0 auto; width: 17px; height: 17px; }
-.MusicBackground { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; object-position: center; pointer-events: none; }
+.MusicBackground { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; object-position: center; background-position: center; background-size: cover; background-repeat: no-repeat; pointer-events: none; }
 .MusicFileInput { display: none; }
 .MusicSidebar { display: flex; flex: 0 0 var(--music-sidebar); flex-direction: column; min-height: 0; width: var(--music-sidebar); padding: calc(var(--music-titlebar) + 20px) 12px 20px; overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--music-border); background: rgba(0,0,0,.1); }
 .MusicSidebar > * { flex-shrink: 0; }
@@ -62,6 +66,21 @@
 .MusicLocalLibrary { margin-top: auto; padding-top: 16px; }
 .MusicImportButton { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 12px; color: rgba(255,255,255,.65); background: transparent; text-align: left; }
 .MusicImportButton:hover { color: #fff; background: rgba(255,255,255,.1); }
+.MusicImportButton--files { padding: 6px 12px; color: rgba(255,255,255,.5); font-size: 12px; }
+.MusicImportButton--files .MusicIcon { width: 14px; height: 14px; }
+.MusicNas { display: flex; flex-direction: column; gap: 12px; margin: 0 0 18px; padding: 14px 16px; border-radius: 16px; background: rgba(17,20,27,.55); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+.MusicNasHead { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.MusicNasHead .MusicIcon { flex: 0 0 auto; width: 18px; height: 18px; color: rgba(255,255,255,.7); }
+.MusicNasHead > div { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.MusicNasHead strong { font-size: 14px; font-weight: 600; color: #fff; }
+.MusicNasHead span { overflow: hidden; font-size: 12px; color: rgba(255,255,255,.5); text-overflow: ellipsis; white-space: nowrap; }
+.MusicNasButtons { display: flex; flex-wrap: wrap; gap: 8px; }
+.MusicNasForm { display: grid; gap: 10px; }
+.MusicNasForm label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: rgba(255,255,255,.55); }
+.MusicNasForm input { height: 34px; padding: 0 12px; border: 1px solid rgba(255,255,255,.14); border-radius: 10px; outline: none; background: rgba(255,255,255,.06); color: #fff; font-size: 13px; }
+.MusicNasForm input:focus { border-color: rgba(255,255,255,.36); }
+.MusicNasFormActions { display: flex; align-items: center; gap: 12px; }
+.MusicNasHint { margin: 0; font-size: 11px; color: rgba(255,255,255,.4); }
 .MusicMain { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; padding: calc(var(--music-titlebar) + 28px) var(--music-inset) 0; }
 .MusicTopbar { position: relative; display: flex; flex: 0 0 var(--music-search-height); align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
 .MusicSearchShell { display: flex; align-items: center; flex: 0 1 480px; gap: 9px; width: 100%; height: var(--music-search-height); padding: 0 14px; border: 0; border-radius: 50px; color: rgba(255,255,255,.92); background: rgba(17,20,27,.62); box-shadow: 0 20px 70px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.08); backdrop-filter: blur(24px) saturate(1.18); -webkit-backdrop-filter: blur(24px) saturate(1.18); }
@@ -201,6 +220,10 @@
 .MusicProgressLine input::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(to right,#fff var(--progress),var(--range-track, #48484e) var(--progress)); }
 .MusicProgressLine input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: #fff; opacity: 0; box-shadow: 0 1px 5px #00000059; transition: opacity 150ms; }
 .MusicProgressLine:hover input::-webkit-slider-thumb, .MusicProgressLine input:active::-webkit-slider-thumb { opacity: 1; }
+/* The strip spans the whole bar, so the default focus ring reads as a stray box
+   after a click. Keyboard focus still shows the thumb instead. */
+.MusicProgressLine input:focus { outline: none; }
+.MusicProgressLine input:focus-visible::-webkit-slider-thumb { opacity: 1; }
 .MusicPlayerLayout { display: grid; grid-template-columns: minmax(140px,1fr) auto minmax(190px,1fr); align-items: center; gap: 12px; height: 100%; padding: 28px 28px 12px; }
 .MusicNowPlaying { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .MusicPlayerArtwork { width: 56px; height: 56px; border: 1px solid rgba(255,255,255,.15); background: rgba(0,0,0,.2); box-shadow: 0 7px 22px rgba(0,0,0,.22); }
@@ -249,7 +272,7 @@
 .MusicPanelAccount { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 0; text-align: center; opacity: .5; }
 .MusicPanelAccount button { padding: 8px 16px; border: 0; border-radius: 999px; background: rgba(255,255,255,.1); color: inherit; font-size: 12px; font-weight: 700; }
 .MusicGlobalSettings { display: flex; flex-direction: column; gap: 16px; }
-.MusicSettingRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; font-size: 10px; font-weight: 700; color: rgba(255,255,255,.6); }
+.MusicSettingRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 22px; font-size: 10px; font-weight: 700; color: rgba(255,255,255,.6); }
 .MusicQuickControls { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .MusicModeProxy { display: none; }
 .MusicVisualizerPicker { position: relative; flex-shrink: 0; }
@@ -270,7 +293,7 @@
 .MusicSettingRow option { background: #18181b; }
 .MusicSettingRow [data-music-setting] { flex-shrink: 0; padding: 4px 12px; border: 0; border-radius: 8px; color: #fff; background: rgba(255,255,255,.2); font-size: 10px; font-weight: 700; }
 .MusicFontChange { flex-shrink: 0; padding: 8px 10px; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; color: #fff; background: rgba(0,0,0,.2); font-size: 10px !important; font-weight: 700 !important; }
-.MusicBackgroundActions { display: flex; gap: 8px; margin-top: 8px; }
+.MusicBackgroundActions { display: flex; gap: 8px; }
 .MusicBackgroundActions > [data-music-background-trigger] { flex: 1; min-width: 0; padding: 8px 12px; border: 0; border-radius: 12px; background: rgba(0,0,0,.2); color: #fff; font-size: 10px; font-weight: 700; }
 [data-music-background-name] { max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(255,255,255,.45); font-size: 9px; font-weight: 400; }
 [data-music-background-error] { margin-top: 8px !important; color: #fecaca; font-size: 10px; overflow-wrap: anywhere; }

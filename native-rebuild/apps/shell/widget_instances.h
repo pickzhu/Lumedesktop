@@ -73,6 +73,15 @@ public:
     Session& Selected() { return *items_[Shown()]; }
     const Session& Selected() const { return *items_[Shown()]; }
     HWND Handle() const { return items_[0]->Handle(); }
+    // A command that carries data the kind does not share (the weather's
+    // searched address): it belongs to the widget the page shows, not to the
+    // first one, and the reply is tagged with that widget so the page keeps
+    // showing it. Without the tag the page rejects the state as malformed.
+    template<class Apply> std::optional<std::wstring> ApplySelected(Apply&& apply) {
+        auto reply = apply(Selected());
+        if (!reply) return {};
+        return Tagged(*reply);
+    }
 
     bool Restore() {
         const bool ok = items_[0]->Restore();

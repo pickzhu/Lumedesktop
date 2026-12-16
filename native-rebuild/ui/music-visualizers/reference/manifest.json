@@ -312,7 +312,7 @@
     "src/Shell.tsx": "311703cfe7093ed2426a3d74797ad589d901f42c2d64392afc7d6093300222ee",
     "src/bridges.js": "13646309f3067f8d7be8dff62dae7b31610c1bdc08343a6e6eacc15dd457558b",
     "index.html": "1596a579130e7a1885be843db8b5920cfd8c22b196cc09c2aec3bb831b958c07",
-    "../../music-preference-values.js": "f6e83e403df1005a632d4a8ec55f1406a0ac721139437ebc4b7ff7135a10d1fa"
+    "../../music-preference-values.js": "8e2e0a68cd623bc99752b6f49cf516f8b940550c434b5b2c02be09018efee50b"
   },
   "buildScriptSha256": "d2661547c439b71a779b9047b872d9cfffd50432471fe7a7ce0d32c62af23400",
   "adaptations": [
@@ -3789,8 +3789,8 @@
     },
     {
       "path": "chunks/chunk-SOWJCLLG.js",
-      "bytes": 9394,
-      "sha256": "39a9943e00ff9fc4bb7b845e296a674e7814a42bf425ee937fcb3f164e3debb2"
+      "bytes": 9735,
+      "sha256": "c27dc42940614fc75b4a57336caa7ce6f8e0da8c7dc4841f35328fc51d56a212"
     },
     {
       "path": "chunks/chunk-TBEP6LZB.js",

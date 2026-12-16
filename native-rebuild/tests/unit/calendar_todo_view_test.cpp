@@ -68,8 +68,27 @@ void RecurrenceParity(){
         for(std::size_t i=0;i<scoped.size();++i){const auto& a=scoped[i];const auto& b=expected[i];Check(a.day==b.day&&a.dueAt==b.dueAt&&a.reminderAt==b.reminderAt&&a.projected&&a.notes==b.notes&&a.subtasks==b.subtasks,"scoped recurrence keeps existing metadata");if(a.schedule)Check(b.schedule&&a.schedule->startAt==b.schedule->startAt&&a.schedule->endAt==b.schedule->endAt,"scoped schedule preserves exact NextInstance shift");}
     }
 }
+void MultiDaySpan(){
+    todo_test::Utc utc;
+    // A 7-day timed task: 12-13 13:06 .. 12-19 18:00.
+    todo::RepositorySnapshot timed;
+    todo::TaskView task;task.id="span";task.day=calendar::Date{2026,12,13};
+    task.schedule=todo::Schedule{todo_test::At(2026,12,13,13),todo_test::At(2026,12,19,18)};
+    timed.tasks.push_back(task);
+    CalendarTodoView view;view.Update(std::move(timed),&utc);
+    for(int day=13;day<=19;++day)Check(view.ForDay({2026,12,day}).size()==1,"every day of a timed span holds the task");
+    Check(view.ForDay({2026,12,12}).empty()&&view.ForDay({2026,12,20}).empty(),"days outside a timed span stay empty");
+    // An all-day span ends at midnight after its last day and must not bleed into it.
+    todo::RepositorySnapshot allDay;
+    todo::TaskView plain;plain.id="allday";plain.day=calendar::Date{2026,12,13};
+    plain.schedule=todo::Schedule{todo_test::At(2026,12,13,0),todo_test::At(2026,12,20,0)};
+    allDay.tasks.push_back(plain);
+    CalendarTodoView other;other.Update(std::move(allDay),&utc);
+    for(int day=13;day<=19;++day)Check(other.ForDay({2026,12,day}).size()==1,"all-day span covers its seven days");
+    Check(other.ForDay({2026,12,20}).empty(),"all-day span does not claim the midnight after it");
+}
 int main(){try{
-    ScopedProjection();RecurrenceParity();CachedTimeLayout();
+    ScopedProjection();RecurrenceParity();CachedTimeLayout();MultiDaySpan();
     auto l=CalculateCalendarLayout(calendar::Theme::Spacious,820,500,0,true);
     Check(std::abs(l.agenda.x-570.03125f)<.02f&&std::abs(l.agenda.width-220.96875f)<.02f,"original agenda columns");
     auto a=CalculateAgendaLayout(l,820);Check(a.list.y==121&&a.list.height==358,"agenda lists schedules without a date heading");

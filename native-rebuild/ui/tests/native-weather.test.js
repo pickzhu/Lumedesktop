@@ -36,7 +36,7 @@ test('weather bridge restricts cities and separates data failures from settings 
   assert.equal(validHostMessage({version:1,type:'navigate',page:'weather'}),true);
   assert.equal(validHostMessage(message(data)),true);
   for(const fields of [{city:'other'},{width:319},{height:151},{loading:1},{weatherError:'other'},{extra:1},{saved:true},
-    {source:'met-norway'},{hasWeather:true},{...data,validAt:-1},{...data,source:'open-meteo'},{...data,remainingDay:1},
+    {source:'met-norway'},{hasWeather:true},{...data,validAt:-1},{...data,source:'qweather-page'},{...data,remainingDay:1},
     {systemLocation:'maybe'},{systemLocation:true}])
     assert.equal(validHostMessage(message(fields)),false,JSON.stringify(fields));
   assert.equal(validHostMessage(message({saved:true,result:'applied',loadStatus:'loaded',weatherError:'unavailable'})),true);

@@ -61,6 +61,7 @@ bool operator==(const MusicPreferences& left, const MusicPreferences& right) {
     return left.version == right.version && left.mode == right.mode && left.effectMode == right.effectMode &&
         left.subtitleContentMode == right.subtitleContentMode &&
         left.fontFamily == right.fontFamily &&
+        left.followDesktopWallpaper == right.followDesktopWallpaper &&
         left.animationIntensity == right.animationIntensity && left.lyricsFontColor == right.lyricsFontColor &&
         left.lyricsKaraokeFillColor == right.lyricsKaraokeFillColor &&
         left.sonnetLyricsFontColor == right.sonnetLyricsFontColor &&
@@ -74,7 +75,7 @@ bool NormalizeMusicPreferences(const MusicPreferences& input, MusicPreferences& 
         "classic", "tempera", "nebbia", "hanabi", "machi"};
     constexpr std::array<std::string_view, 4> effects{"none", "rain-window", "snow", "star-river"};
     constexpr std::array<std::string_view, 4> subtitleModes{"translation", "romanization", "both", "none"};
-    if (input.version != 4 || std::find(modes.begin(), modes.end(), input.mode) == modes.end() ||
+    if (input.version != 5 || std::find(modes.begin(), modes.end(), input.mode) == modes.end() ||
         std::find(effects.begin(), effects.end(), input.effectMode) == effects.end() ||
         std::find(subtitleModes.begin(), subtitleModes.end(), input.subtitleContentMode) == subtitleModes.end() ||
         (input.animationIntensity != "calm" && input.animationIntensity != "normal" && input.animationIntensity != "chaotic") ||
@@ -95,7 +96,8 @@ bool DecodeMusicPreferences(const Json& json, MusicPreferences& output, std::str
         if (json.at("version") == 1) {
             if (!detail::MusicPreferencesKeys(json, {"version", "mode", "fontFamily", "animationIntensity",
                     "lyricsFontColor", "lyricsKaraokeFillColor"})) return false;
-        } else if (json.at("version") == 2 || json.at("version") == 3 || json.at("version") == 4) {
+        } else if (json.at("version") == 2 || json.at("version") == 3 || json.at("version") == 4 ||
+                   json.at("version") == 5) {
             if (json.at("version") == 2) {
                 if (!detail::MusicPreferencesKeys(json, {"version", "mode", "fontFamily", "animationIntensity",
                         "lyricsFontColor", "lyricsKaraokeFillColor", "sonnetColors"})) return false;
@@ -103,11 +105,19 @@ bool DecodeMusicPreferences(const Json& json, MusicPreferences& output, std::str
                 if (!detail::MusicPreferencesKeys(json, {"version", "mode", "fontFamily", "animationIntensity",
                         "lyricsFontColor", "lyricsKaraokeFillColor", "sonnetColors", "effectMode"})) return false;
                 next.effectMode = json.at("effectMode").get<std::string>();
-            } else {
+            } else if (json.at("version") == 4) {
                 if (!detail::MusicPreferencesKeys(json, {"version", "mode", "fontFamily", "animationIntensity",
                         "lyricsFontColor", "lyricsKaraokeFillColor", "sonnetColors", "effectMode", "subtitleContentMode"})) return false;
                 next.effectMode = json.at("effectMode").get<std::string>();
                 next.subtitleContentMode = json.at("subtitleContentMode").get<std::string>();
+            } else {
+                if (!detail::MusicPreferencesKeys(json, {"version", "mode", "fontFamily", "animationIntensity",
+                        "lyricsFontColor", "lyricsKaraokeFillColor", "sonnetColors", "effectMode", "subtitleContentMode",
+                        "followDesktopWallpaper"})) return false;
+                next.effectMode = json.at("effectMode").get<std::string>();
+                next.subtitleContentMode = json.at("subtitleContentMode").get<std::string>();
+                if (!json.at("followDesktopWallpaper").is_boolean()) return false;
+                next.followDesktopWallpaper = json.at("followDesktopWallpaper").get<bool>();
             }
             if (!detail::MusicPreferencesKeys(json.at("sonnetColors"),
                     {"lyricsFontColor", "karaokeFillColor", "glowColor"})) return false;
@@ -135,10 +145,11 @@ bool DecodeMusicPreferences(const Json& json, MusicPreferences& output, std::str
 Json EncodeMusicPreferences(const MusicPreferences& preferences) {
     MusicPreferences p;
     if (!NormalizeMusicPreferences(preferences, p)) throw std::invalid_argument("music preferences");
-    return Json{{"version", 4}, {"mode", p.mode}, {"effectMode", p.effectMode},
+    return Json{{"version", 5}, {"mode", p.mode}, {"effectMode", p.effectMode},
         {"subtitleContentMode", p.subtitleContentMode}, {"fontFamily", p.fontFamily},
         {"animationIntensity", p.animationIntensity}, {"lyricsFontColor", p.lyricsFontColor},
         {"lyricsKaraokeFillColor", p.lyricsKaraokeFillColor},
+        {"followDesktopWallpaper", p.followDesktopWallpaper},
         {"sonnetColors", Json{{"lyricsFontColor", p.sonnetLyricsFontColor},
             {"karaokeFillColor", p.sonnetKaraokeFillColor}, {"glowColor", p.sonnetGlowColor}}}};
 }

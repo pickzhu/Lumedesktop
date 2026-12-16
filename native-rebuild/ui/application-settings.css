@@ -158,6 +158,53 @@
 .application-settings__support-help a { color: var(--beauty-accent); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
 .application-settings__support-help a:hover { color: color-mix(in srgb,var(--beauty-accent) 70%,white); }
 .application-settings__support-help a:focus-visible { outline: 2px solid var(--beauty-accent); outline-offset: 4px; border-radius: 2px; }
+/* 日志页：与诊断页同一套面板、圆角和按钮尺寸，只是内容是可翻页的流水记录。 */
+.application-settings__logs { padding-top: 0; display: flex; flex-direction: column; }
+.application-settings__logs > .application-settings__diagnostics-intro,
+.application-settings__logs > .application-settings__log-toolbar,
+.application-settings__logs > .application-settings__log-footer { flex: 0 0 auto; }
+.application-settings__log-toolbar { width: 100%; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.application-settings__log-filters { display: inline-flex; align-items: center; gap: 6px; padding: 4px; border: 1px solid #ffffff0b; border-radius: 16px; background: var(--beauty-panel); }
+.application-settings__log-filters button {
+  min-height: 34px; padding: 6px 14px; border: 1px solid transparent; border-radius: 12px; color: rgba(255, 255, 255, .68);
+  background: transparent; font: inherit; font-size: 13px; font-weight: 650;
+}
+.application-settings__log-filters button:hover:not(:disabled) { color: #fff; background: rgba(255, 255, 255, .1); }
+.application-settings__log-filters button.active { border-color: var(--beauty-accent); color: #fff; background: color-mix(in srgb,var(--beauty-accent) 24%,transparent); }
+.application-settings select.application-settings__log-select { width: auto; min-width: 164px; height: 38px; padding: 0 12px; font-size: 13px; }
+/* 模块筛选和芯片、按钮同排：选择控件不撑满整行。 */
+.application-settings__log-toolbar .settings-choice { flex: 0 0 auto; width: 196px; }
+.application-settings__log-toolbar .settings-choice__trigger { min-height: 38px; padding-inline: 12px; border-radius: 14px; font-size: 13px; }
+.application-settings__log-button {
+  min-height: 38px; display: inline-flex; align-items: center; justify-content: center; padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, .14); border-radius: 14px; color: #fff; background: var(--beauty-control);
+  font: inherit; font-size: 13px; font-weight: 650;
+}
+.application-settings__log-button:hover:not(:disabled) { background: rgba(255, 255, 255, .12); }
+.application-settings__log-button:disabled { opacity: .45; }
+.application-settings__log-list {
+  width: 100%; flex: 1 1 auto; min-height: 220px; overflow: auto; display: grid; align-content: start; gap: 2px;
+  padding: 12px 6px 12px 12px; border: 1px solid #ffffff0b; border-radius: 22px; background: var(--beauty-panel);
+  font-variant-numeric: tabular-nums;
+}
+.application-settings__log-list:focus-visible { outline: 2px solid var(--beauty-accent); outline-offset: 2px; }
+.application-settings__log-list:has(.application-settings__log-empty) { flex: 0 0 auto; min-height: 0; }
+.application-settings__log-row {
+  display: grid; grid-template-columns: 100px 14px minmax(72px, 120px) minmax(0, 1fr); align-items: baseline; gap: 10px;
+  padding: 5px 8px; border-radius: 10px; color: rgba(255, 255, 255, .8); font-size: 12.5px; line-height: 1.5;
+}
+.application-settings__log-row:hover { background: rgba(255, 255, 255, .05); }
+.application-settings__log-time { color: rgba(255, 255, 255, .4); font-size: 12px; }
+.application-settings__log-level { font-size: 11px; font-weight: 700; text-align: center; }
+.application-settings__log-row[data-log-level="error"] .application-settings__log-level { color: #ff8a80; }
+.application-settings__log-row[data-log-level="warn"] .application-settings__log-level { color: #ffc46b; }
+.application-settings__log-row[data-log-level="info"] .application-settings__log-level { color: rgba(255, 255, 255, .45); }
+.application-settings__log-row[data-log-level="debug"] .application-settings__log-level { color: #8fb8ff; }
+.application-settings__log-module { min-width: 0; color: rgba(255, 255, 255, .52); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.application-settings__log-text { color: rgba(255, 255, 255, .82); overflow-wrap: anywhere; white-space: pre-wrap; }
+.application-settings__log-empty { margin: 0; padding: 18px 12px; color: rgba(255, 255, 255, .48); font-size: 13px; }
+.application-settings__log-footer { width: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 16px; }
+.application-settings__log-page { color: rgba(255, 255, 255, .48); font-size: 13px; }
 .application-account { width: min(100%, 720px); display: grid; gap: 22px; letter-spacing: 0; }
 .application-account [data-account-profile] { display: grid; gap: 22px; }
 /* 给外扩 5px 的 VIP 圆框留出空间，避免被设置面板的滚动边界裁切。 */

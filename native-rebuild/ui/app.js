@@ -641,6 +641,7 @@ function wallpaperAction(button) {
     requestWallpaper(action,{display:button.dataset.wallpaperDisplay || state.wallpaperDisplay});
   }
   else if (action==="pauseFullscreen") requestWallpaper(action,{value:!state.wallpaper.pauseFullscreen});
+  else if (action==="weatherFollow") requestWallpaper(action,{value:!state.wallpaper.weatherFollow});
   else if (["refresh","import","stopAll","cancel"].includes(action)) requestWallpaper(action);
 }
 function request(scope, key, ...values) {

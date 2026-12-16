@@ -6,7 +6,13 @@
 #include <limits>
 #include <queue>
 namespace lume::platform::windows {
-namespace {int Key(calendar::Date d){return (d.year*12+d.month)*32+d.day;}}
+namespace {int Key(calendar::Date d){return (d.year*12+d.month)*32+d.day;}
+bool Later(calendar::Date a,calendar::Date b){
+    if(a.year!=b.year)return a.year>b.year;
+    if(a.month!=b.month)return a.month>b.month;
+    return a.day>b.day;
+}
+bool SameDay(calendar::Date a,calendar::Date b){return a.year==b.year&&a.month==b.month&&a.day==b.day;}}
 void CalendarTodoView::Update(todo::RepositorySnapshot snapshot,const todo::ILocalTimePort* time){
     snapshot_=std::move(snapshot);time_=time;storedCount_=snapshot_.tasks.size();days_.clear();storedRows_.clear();Group();
     if(!storedCount_)storedRows_=std::vector<std::size_t>{};
@@ -23,7 +29,30 @@ void CalendarTodoView::PrepareDays(std::vector<calendar::Date> days) const{
 }
 void CalendarTodoView::Group() const{
     groups_.clear();sortedGroups_.clear();timeBlocks_.clear();blockTime_=nullptr;
-    for(std::size_t i=0;i<snapshot_.tasks.size();++i){const auto& t=snapshot_.tasks[i];if(!t.deletedAt&&t.day)groups_[Key(*t.day)].push_back(i);}
+    for(std::size_t i=0;i<snapshot_.tasks.size();++i){
+        const auto& t=snapshot_.tasks[i];if(t.deletedAt||!t.day)continue;
+        groups_[Key(*t.day)].push_back(i);
+        // A task lasting several days belongs to every day it covers, not only
+        // to the day it starts: the month grid, the agenda and the desktop
+        // widget all ask ForDay() for one day at a time, so a 7-day task used
+        // to appear on its first day alone.
+        if(!t.schedule||!time_)continue;
+        const auto start=time_->ToLocal(t.schedule->startAt),end=time_->ToLocal(t.schedule->endAt);
+        if(!start||!end||!Later(end->date,start->date))continue;
+        auto last=end->date;
+        // An all-day span ends at 00:00 of the following day, which belongs to
+        // the next day, not to this task.
+        if(!end->hour&&!end->minute&&!end->second&&!end->millisecond)last=calendar::AddDays(end->date,-1).value_or(end->date);
+        if(!Later(last,start->date))continue;
+        auto cursor=calendar::AddDays(start->date,1);
+        for(int guard=0;cursor&&guard<400;++guard){
+            if(Later(*cursor,last))break;
+            const int key=Key(*cursor);
+            if(key!=Key(*t.day))groups_[key].push_back(i);
+            if(SameDay(*cursor,last))break;
+            cursor=calendar::AddDays(*cursor,1);
+        }
+    }
     for(auto& entry:groups_)std::stable_sort(entry.second.begin(),entry.second.end(),[this](auto a,auto b){
         return snapshot_.tasks[a].completed<snapshot_.tasks[b].completed;
     });

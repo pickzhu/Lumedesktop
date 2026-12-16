@@ -106,14 +106,34 @@ export function mountTodoBoards(root,{bridge,notify=()=>{}}={}){
   };
   // --- derived data --------------------------------------------------------
   const today=()=>data.today||toKey(new Date());
+  // A task with 持续天数 > 1 covers a whole span, so it only becomes overdue
+  // after its last day. Comparing the start date alone flagged every multi-day
+  // task as overdue from the second day on.
+  const dueDate=task=>{
+    if(task.endDate&&dateRe.test(task.endDate))return task.endDate;
+    if(task.date&&Number.isInteger(task.days)&&task.days>1)return addDays(task.date,task.days-1);
+    return task.date;
+  };
+  const isOverdue=task=>!task.completed&&!!task.date&&(dueDate(task)||task.date)<today();
+  // Every calendar day a task occupies, so a multi-day task shows up on each
+  // of its days instead of only on the day it starts.
+  const daysOf=task=>{
+    const out=[];
+    if(!task.date)return out;
+    const end=dueDate(task)||task.date;
+    let key=task.date;
+    for(let guard=0;guard<366&&key<=end;++guard){out.push(key);key=addDays(key,1);}
+    return out;
+  };
+  const coversWeek=task=>(task.date||'')<=weekRange(today())[1]&&(dueDate(task)||task.date||'')>=weekRange(today())[0];
   const columnOf=task=>task.completed?'done':!task.date||task.date<=today()?'today':'later';
   const visible=s=>{
     const query=s.search.trim().toLowerCase(),[weekStart,weekEnd]=weekRange(today());
     return data.tasks.filter(task=>{
       if(query&&!task.title.toLowerCase().includes(query)&&!task.notes.toLowerCase().includes(query))return false;
       if(s.filter==='today')return task.date===today()||(!task.completed&&task.date&&task.date<today());
-      if(s.filter==='week')return task.date>=weekStart&&task.date<=weekEnd;
-      if(s.filter==='overdue')return !task.completed&&task.date&&task.date<today();
+      if(s.filter==='week')return coversWeek(task);
+      if(s.filter==='overdue')return isOverdue(task);
       return true;
     });
   };
@@ -154,7 +174,7 @@ export function mountTodoBoards(root,{bridge,notify=()=>{}}={}){
     </div>`;
   }
   function card(task,s){
-    const overdue=!task.completed&&task.date&&task.date<today();
+    const overdue=isOverdue(task);
     const span=task.days>1&&task.endDate?`${dayLabel(task.date,today())} – ${dayLabel(task.endDate,today())}`:dayLabel(task.date,today());
     const when=[span,task.allDay?t('全天','All day'):task.time].filter(Boolean).join(' ');
     return `<article class="tb-card${task.completed?' is-done':''}${overdue?' is-overdue':''}" data-tb-card="${h(task.id)}" draggable="${data.writable}" style="--tc:${COLOR_RGB[task.color]||'rgba(255,255,255,.34)'}">
@@ -208,7 +228,7 @@ export function mountTodoBoards(root,{bridge,notify=()=>{}}={}){
     const [year,month]=s.month.split('-').map(Number);
     const first=new Date(year,month-1,1),offset=(first.getDay()+6)%7,days=new Date(year,month,0).getDate();
     const byDay=new Map();
-    for(const task of data.tasks){if(!task.date)continue;const list=byDay.get(task.date)||[];list.push(task);byDay.set(task.date,list);}
+    for(const task of data.tasks){for(const day of daysOf(task)){const list=byDay.get(day)||[];list.push(task);byDay.set(day,list);}}
     const names=weekdays();const header=[1,2,3,4,5,6,0].map(index=>`<span>${names[index]}</span>`).join('');
     let cells='';
     for(let index=0;index<42;index++){
@@ -249,8 +269,8 @@ export function mountTodoBoards(root,{bridge,notify=()=>{}}={}){
     for(const task of data.tasks){
       if(task.completed)continue;counts.all++;
       if(task.date&&task.date<=today())counts.today++;
-      if(task.date>=weekStart&&task.date<=weekEnd)counts.week++;
-      if(task.date&&task.date<today())counts.overdue++;
+      if(coversWeek(task))counts.week++;
+      if(isOverdue(task))counts.overdue++;
     }
     board.querySelectorAll('[data-tb-count]').forEach(node=>{const value=counts[node.dataset.tbCount];node.textContent=value?String(value):'';});
     board.querySelectorAll('[data-tb-filter]').forEach(node=>node.setAttribute('aria-selected',String(node.dataset.tbFilter===s.filter)));

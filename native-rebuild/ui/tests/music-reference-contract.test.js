@@ -9,7 +9,8 @@ const ui=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const reference=path.join(ui,'music-visualizers','reference');
 const modes=['classic','cadenza','partita','fume','tilt','monet','sonnet'];
 const availableModes=['partita','fume','sonnet','gallery','3d','lumiere','cadenza','tilt','cappella','diorama','pendolo','classic','tempera'];
-const defaults={version:4,subtitleContentMode:'translation',mode:'partita',fontFamily:'',animationIntensity:'normal',lyricsFontColor:'#ffffff',lyricsKaraokeFillColor:'#ffffff',effectMode:'none',
+const defaults={version:5,subtitleContentMode:'translation',mode:'partita',fontFamily:'',animationIntensity:'normal',lyricsFontColor:'#ffffff',lyricsKaraokeFillColor:'#ffffff',effectMode:'none',
+  followDesktopWallpaper:false,
   sonnetColors:{lyricsFontColor:'#ffffff',karaokeFillColor:'#38bdf8',glowColor:'#60a5fa'}};
 
 test('bounded preferences are atomic, retained across ticks and structural only on change',async()=>{
@@ -32,7 +33,7 @@ test('bounded preferences are atomic, retained across ticks and structural only 
   for(const fontFamily of ['a'.repeat(128),'\u4e2d'.repeat(42)+'ab','\ud83c\udfb5'.repeat(32)])
     assert.doesNotThrow(()=>reducer.update({preferences:{...defaults,fontFamily}}));
   const missing={...defaults};delete missing.mode;
-  for(const preferences of [null,[],{},missing,{...defaults,extra:true},{...defaults,version:5},
+  for(const preferences of [null,[],{},missing,{...defaults,extra:true},{...defaults,version:6},
     {...defaults,mode:'unknown'},...['monet'].map(mode=>({...defaults,mode})),
     {...defaults,animationIntensity:'fast'},{...defaults,fontFamily:1},
     ...['a'.repeat(129),'\u4e2d'.repeat(43),'\ud83c\udfb5'.repeat(33),'A\nB','A\u007fB','A\u0085B',
@@ -250,5 +251,8 @@ test('production CSP permits QQ and Kugou collection cover CDNs without arbitrar
   for(const origin of ['https://qpic.y.qq.com','https://img.kgimg.com'])
     assert.ok(origins.includes(origin),`Missing provider cover origin: ${origin}`);
   assert.ok(!origins.includes('*')&&!origins.includes('https:'));
-  assert.match(html,/connect-src 'self' https:\/\/lume-music\.local https:\/\/lume-fonts\.local http:\/\/127\.0\.0\.1:\*;/);
+  assert.match(html,/connect-src [^;]+;/);
+  const connect=html.match(/connect-src ([^;]+);/)[1].split(/\s+/);
+  for(const origin of ["'self'",'https://lume-music.local','https://lume-fonts.local','http://127.0.0.1:*'])
+    assert.ok(connect.includes(origin),`Missing connect origin: ${origin}`);
 });

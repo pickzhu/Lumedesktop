@@ -46,10 +46,10 @@ target_compile_definitions(lume-desktop-icons-windows PRIVATE UNICODE _UNICODE W
 target_link_libraries(lume-desktop-icons-windows PUBLIC lume-core PRIVATE user32 shell32 oleacc oleaut32 ole32 uuid)
 lume_enable_native_warnings(lume-desktop-icons-windows)
 
-add_library(lume-music-host-audio STATIC platform/windows/music_audio_engine.cpp platform/windows/music_http_stream.cpp platform/windows/music_http_flac_decoder.cpp)
+add_library(lume-music-host-audio STATIC platform/windows/music_audio_engine.cpp platform/windows/music_remote_cache.cpp platform/windows/music_http_stream.cpp platform/windows/music_http_flac_decoder.cpp)
 target_include_directories(lume-music-host-audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lume-music-host-audio PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(lume-music-host-audio PUBLIC lume-core PRIVATE winmm mfplat mfreadwrite mfuuid ole32 winhttp)
+target_link_libraries(lume-music-host-audio PUBLIC lume-core PRIVATE winmm mfplat mfreadwrite mfuuid ole32 winhttp shell32)
 lume_enable_native_warnings(lume-music-host-audio)
 
 add_library(lume-music-host-client STATIC platform/windows/music_host_client.cpp)
@@ -269,3 +269,4 @@ target_include_directories(lume-music-score-source PUBLIC ${CMAKE_CURRENT_SOURCE
 target_compile_definitions(lume-music-score-source PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(lume-music-score-source PUBLIC lume-core PRIVATE mfplat mfreadwrite mfuuid ole32 winhttp)
 lume_enable_native_warnings(lume-music-score-source)
+

@@ -96,8 +96,12 @@ int main() {
     }
     Check(lume::music::InspectLocalMusicFile(first.wstring() + L":hidden").error == "invalid-path",
         "alternate data streams rejected");
-    Check(lume::music::InspectLocalMusicFile(L"\\\\server\\share\\song.mp3").error == "invalid-path",
-        "network paths rejected before access");
+    Check(lume::music::IsLocalMusicPath(L"\\\\server\\share\\song.mp3") &&
+        lume::music::IsLocalMusicPath(first.wstring()) &&
+        !lume::music::IsLocalMusicPath(L"\\\\?\\C:\\music\\song.mp3") &&
+        !lume::music::IsLocalMusicPath(L"\\\\?\\UNC\\server\\share\\song.mp3") &&
+        !lume::music::IsLocalMusicPath(L"relative\\song.mp3"),
+        "NAS shares accepted by the path policy while device and relative paths stay rejected");
     HANDLE lock = CreateFileW(first.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(!lume::music::InspectLocalMusicFile(first.wstring()).error.empty(),
@@ -109,6 +113,14 @@ int main() {
     Write(scan / "one.mp3", "ID3");
     Write(scan / "nested" / "two.wav", "RIFF");
     Write(scan / "ignored.txt", "text");
+    // 1x1 PNG: a folder cover with no embedded artwork in the files themselves.
+    const unsigned char coverPng[] = {
+        0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00,
+        0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 'I', 'D', 'A', 'T', 0x78, 0x9C,
+        0x63, 0xFC, 0xCF, 0xC0, 0x50, 0x0F, 0x00, 0x04, 0x85, 0x01, 0x80, 0x84, 0xA9, 0x8C, 0x21,
+        0x00, 0x00, 0x00, 0x00, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82};
+    Write(scan / "cover.png", std::string(reinterpret_cast<const char*>(coverPng), sizeof(coverPng)));
     Check(CreateHardLinkW((scan / "alias.mp3").c_str(), (scan / "one.mp3").c_str(), nullptr),
         "create hardlink fixture");
     {
@@ -122,7 +134,8 @@ int main() {
         Check(state.find(L"\"total\":2") != std::wstring::npos &&
             state.find(L"\"offset\":1") != std::wstring::npos, "bridge state is paginated");
         const auto id = folder.Tracks().front().id;
-        Check(!folder.Artwork(id) && !folder.Artwork("../outside"), "cover misses and hostile IDs return no resource");
+        Check(folder.Artwork(id) && !folder.Artwork("../outside"),
+            "sibling folder cover is cached as artwork and hostile IDs return no resource");
         Check(folder.Resolve(id).has_value() && !folder.Resolve("provider-track"),
             "native resolution authorizes only library identities");
     }
@@ -172,6 +185,33 @@ int main() {
         Check(!lume::music::InspectLocalMusicFile(linked.wstring()).error.empty(), "file reparse points rejected");
     } else {
         std::cout << "SKIP: symbolic link fixture requires Windows developer mode or privilege\n";
+    }
+    // A mapped drive (Z: via RaiDrive/DAV today) can be missing when Lume starts and
+    // appear later. Imported rows must come back without re-importing anything.
+    {
+        const auto shareRoot = root / "share";
+        const auto volume = root / "detached-volume";
+        fs::create_directories(shareRoot);
+        const auto song = shareRoot / "song.mp3";
+        Write(song, "ID3 detached");
+        {
+            MusicLibrarySession mapped({root / "mapped-state"});
+            Check(mapped.Import({song.wstring()}).added == 1, "mapped fixture imported");
+            fs::rename(shareRoot, volume); // the mapping disappears
+            Check(mapped.Tracks().empty(), "an unmounted volume makes its rows unplayable");
+            Check(mapped.State().find(L"\"available\":false") != std::wstring::npos,
+                "the page is told the row is unavailable");
+            mapped.Revalidate();
+            Check(mapped.Tracks().empty(), "a still-missing volume stays unplayable");
+            fs::rename(volume, shareRoot); // the mapping comes back
+            Check(mapped.State().find(L"\"available\":false") != std::wstring::npos,
+                "the page keeps the stale availability until it is rechecked");
+            mapped.Revalidate();
+            Check(mapped.Tracks().size() == 1 && mapped.State().find(L"\"available\":true") != std::wstring::npos,
+                "a recheck makes a late mount playable again");
+            Check(mapped.State().find(L"\"total\":1") != std::wstring::npos,
+                "the rechecked page still reports the row");
+        }
     }
     // Every deletion is confined to the directory reserved by this test.
     fs::remove_all(root);

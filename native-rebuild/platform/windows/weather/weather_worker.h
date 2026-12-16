@@ -20,6 +20,12 @@ public:
     virtual ~IWeatherBackend() = default;
     virtual std::optional<weather::Snapshot> Load(std::string_view city) = 0;
     virtual WeatherFetch Fetch(std::string_view city, const weather::Cancellation&) = 0;
+    // A place typed into the settings page travels with the city id; backends
+    // that only know the built-in locations fall back to the legacy path.
+    virtual std::optional<weather::Snapshot> Load(std::string_view city,
+        const std::optional<weather::Location>&) { return Load(city); }
+    virtual WeatherFetch Fetch(std::string_view city, const std::optional<weather::Location>&,
+        const weather::Cancellation& cancel) { return Fetch(city, cancel); }
     virtual void InvalidateLocation() {}
 };
 using WeatherBackendFactory = std::function<std::unique_ptr<IWeatherBackend>()>;
@@ -33,8 +39,8 @@ public:
     ~WeatherWorker();
     WeatherWorker(const WeatherWorker&) = delete;
     WeatherWorker& operator=(const WeatherWorker&) = delete;
-    bool Start(std::string city);
-    bool SetCity(std::string city);
+    bool Start(std::string city, std::optional<weather::Location> place = {});
+    bool SetCity(std::string city, std::optional<weather::Location> place = {});
     void Refresh();
     void Stop();
     bool Running() const;

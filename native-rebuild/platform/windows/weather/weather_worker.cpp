@@ -31,6 +31,7 @@ struct WeatherWorker::State {
             bool locationRetryUsed = false;
             for (;;) {
                 std::string requested;
+                std::optional<Location> requestedPlace;
                 std::uint64_t requestGeneration = 0;
                 std::shared_ptr<Cancellation> token;
                 {
@@ -38,6 +39,7 @@ struct WeatherWorker::State {
                     wake.wait_until(lock, deadline, [&] { return stop || pending; });
                     if (stop) break;
                     requested = city;
+                    requestedPlace = place;
                     requestGeneration = generation;
                     token = cancel;
                     pending = false;
@@ -47,7 +49,7 @@ struct WeatherWorker::State {
                 }
                 if (loadedGeneration != requestGeneration) {
                     std::optional<Snapshot> cached;
-                    try { cached = backend->Load(requested); } catch (...) {}
+                    try { cached = backend->Load(requested, requestedPlace); } catch (...) {}
                     {
                         std::lock_guard lock(mutex);
                         if (stop) break;
@@ -66,7 +68,7 @@ struct WeatherWorker::State {
                 }
                 if (invalidateLocation) backend->InvalidateLocation();
                 WeatherFetch fetched;
-                try { fetched = backend->Fetch(requested, *token); }
+                try { fetched = backend->Fetch(requested, requestedPlace, *token); }
                 catch (...) { fetched.result.error = ProviderError::Unavailable; }
                 {
                     std::lock_guard lock(mutex);
@@ -131,6 +133,7 @@ struct WeatherWorker::State {
     std::shared_ptr<Cancellation> cancel;
     WeatherReading latest;
     std::string city;
+    std::optional<Location> place;
     std::uint64_t generation = 0;
     bool stop = true, pending = false, busy = false, running = false, refreshLocation = false;
 };
@@ -138,13 +141,14 @@ WeatherWorker::WeatherWorker(WeatherBackendFactory factory, std::function<void()
     std::chrono::milliseconds interval)
     : state_(std::make_unique<State>(std::move(factory), std::move(notify), std::move(clock), interval)) {}
 WeatherWorker::~WeatherWorker() { Stop(); }
-bool WeatherWorker::Start(std::string city) {
-    if (!ValidCity(city)) return false;
-    if (Running()) return SetCity(std::move(city));
+bool WeatherWorker::Start(std::string city, std::optional<Location> place) {
+    if (!ValidCity(city) || (city == CustomCityId && (!place || !ValidPlace(*place)))) return false;
+    if (Running()) return SetCity(std::move(city), std::move(place));
     Stop();
     std::lock_guard lock(state_->mutex);
     try {
         state_->city = std::move(city);
+        state_->place = std::move(place);
         ++state_->generation;
         state_->cancel = std::make_shared<Cancellation>();
         state_->stop = false;
@@ -159,16 +163,22 @@ bool WeatherWorker::Start(std::string city) {
         return false;
     }
 }
-bool WeatherWorker::SetCity(std::string city) {
-    if (!ValidCity(city)) return false;
+bool WeatherWorker::SetCity(std::string city, std::optional<Location> place) {
+    if (!ValidCity(city) || (city == CustomCityId && (!place || !ValidPlace(*place)))) return false;
     {
         std::lock_guard lock(state_->mutex);
         if (!state_->running) return false;
-        if (state_->city == city) return true;
+        const bool samePlace = state_->place.has_value() == place.has_value() &&
+            (!place || (state_->place->name == place->name &&
+                state_->place->latitude == place->latitude &&
+                state_->place->longitude == place->longitude &&
+                state_->place->timezone == place->timezone));
+        if (state_->city == city && samePlace) return true;
         auto next = std::make_shared<Cancellation>();
         state_->cancel->Cancel();
         state_->cancel = std::move(next);
         state_->city = std::move(city);
+        state_->place = std::move(place);
         ++state_->generation;
         state_->latest = {};
         state_->latest.loading = true;
@@ -200,6 +210,7 @@ void WeatherWorker::Stop() {
     state_->latest = {};
     state_->cancel.reset();
     state_->city.clear();
+    state_->place.reset();
 }
 bool WeatherWorker::Running() const {
     std::lock_guard lock(state_->mutex);

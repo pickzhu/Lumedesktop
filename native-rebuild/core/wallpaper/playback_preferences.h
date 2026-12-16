@@ -15,6 +15,12 @@ struct PlaybackPreference {
 struct PlaybackPreferences {
     // Fullscreen pausing is opt-in, matching the original non-balanced default.
     bool pauseFullscreen=false;
+    // Weather-following playback is opt-in as well. When enabled the shell
+    // picks a wallpaper from the local library that matches the current
+    // weather and time of day, falling back to weatherDefault and then to
+    // leaving the screen untouched.
+    bool weatherFollow=false;
+    std::string weatherDefault;
     std::vector<PlaybackPreference> displays;
 };
 struct LoadedPlaybackPreferences {

@@ -306,6 +306,10 @@ MusicDesktopSession::MusicDesktopSession(HINSTANCE instance, MusicDesktopSession
         std::move(commandHandler), std::move(openSettings))) {}
 MusicDesktopSession::~MusicDesktopSession() = default;
 void MusicDesktopSession::SetMaterialSelectionHandler(NativeMaterialSelectionHandler handler) { impl_->SetMaterialSelectionHandler(std::move(handler)); }
+void MusicDesktopSession::SetArtworkFallback(platform::windows::MusicArtworkFallback artwork) {
+    if (!artwork) { impl_->controls.SetArtworkFallback({}); return; }
+    impl_->controls.SetArtworkFallback(std::move(artwork));
+}
 std::optional<std::wstring> MusicDesktopSession::HandleMaterialSelection(const NativeMaterialRequest& request) {
     auto result = impl_->HandleMaterialSelection(request);
     if (result) impl_->NotifyChanged();

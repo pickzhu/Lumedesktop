@@ -463,7 +463,7 @@ int main(int argc, char** argv) {
     }
     Fixture external;
     Check(external.service.Load(), "load new preferences");
-    external.file.value = {ReadStatus::Loaded, R"({"version":6})"};
+    external.file.value = {ReadStatus::Loaded, R"({"version":7})"};
     Check(!external.service.SetLanguage("en") && external.file.writes == 0 &&
           external.service.State().error == "preferences-version", "revalidate externally upgraded file before every save");
 
@@ -540,8 +540,9 @@ int main(int argc, char** argv) {
     Check(disabledUpdates.service.State().error == "update-disabled", "repeated disabled operations do not mislabel a compatible source");
     const auto jsonText = SerializeSnapshot(startup.service.State());
     const auto json = nlohmann::json::parse(jsonText);
-    Check(json.size() == 15 && json.at("gamePrograms").is_array() && json.at("uiTheme") == "dark-violet" &&
+    Check(json.size() == 16 && json.at("gamePrograms").is_array() && json.at("uiTheme") == "dark-violet" &&
           json.at("updateReminders").is_boolean() && json.at("updateReminders").get<bool>() &&
+          json.at("logLevel") == "info" &&
           json.at("version") == 1 && json.at("type") == "app-settings-state" &&
           json.at("revision").is_number_unsigned() && json.at("update").size() == 3 &&
           json.at("dataDirectory").is_string() && json.at("wallpaperDirectory").is_string(),

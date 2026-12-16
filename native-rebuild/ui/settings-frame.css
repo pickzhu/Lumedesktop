@@ -467,6 +467,20 @@ details[open] > summary.settings-group__head::after { transform: rotate(45deg); 
 .clock-position { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .clock-position__value { font-variant-numeric: tabular-nums; opacity: .72; margin-right: 4px; }
 
+/* The weather widget's address search: a bounded input, then one row per hit. */
+.weather-place-row[hidden], .weather-place-results[hidden] { display: none; }
+.weather-place-search { flex: 1 1 auto; justify-content: flex-start; }
+.weather-place-input { box-sizing: border-box; flex: 1 1 160px; min-width: 0; max-width: 260px; height: 28px; padding: 0 10px; border: 1px solid #ffffff24; border-radius: 8px; background: var(--component-control, #25282e); color: inherit; font: inherit; font-size: 13px; }
+.weather-place-input::placeholder { color: #8b93a1; }
+.weather-place-input:is(:hover,:focus) { border-color: #ffffff3d; outline: none; }
+.weather-place-input:disabled { opacity: .5; }
+.weather-place-status { margin: -4px 0 14px; padding-inline-end: 2px; color: #8b93a1; font-size: 12px; line-height: 1.4; }
+.weather-place-results { display: flex; flex-direction: column; gap: 4px; margin: -6px 0 14px; }
+.weather-place-result { box-sizing: border-box; width: 100%; padding: 7px 10px; border: 1px solid #ffffff14; border-radius: 8px; background: var(--component-control, #25282e); color: inherit; font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+.weather-place-result:is(:hover,:focus-visible) { border-color: #ffffff3d; outline: none; }
+.weather-place-empty { margin: 0; color: #8b93a1; font-size: 12px; }
+.weather-place-empty.error { color: #ff8a8a; }
+
 /* The switch between several widgets of one kind (组件一, 组件二, ...). */
 .settings-instances { margin: 0 0 14px; }
 .settings-instances[data-settings-instances="organizer"] { scrollbar-width: thin; }

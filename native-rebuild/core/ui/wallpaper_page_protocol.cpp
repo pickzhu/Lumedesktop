@@ -49,6 +49,7 @@ std::optional<WallpaperPageCommand> ParseWallpaperPageJson(std::wstring_view inp
         else if(name=="fit"){command.action=WallpaperAction::Fit;hasDisplay=hasValue=true;}
         else if(name=="volume"){command.action=WallpaperAction::Volume;hasDisplay=hasValue=true;}
         else if(name=="pauseFullscreen"){command.action=WallpaperAction::PauseFullscreen;hasValue=true;}
+        else if(name=="weatherFollow"){command.action=WallpaperAction::WeatherFollow;hasValue=true;}
         else return {};
         if(value.size()!=3+static_cast<std::size_t>(hasId)+hasDisplay+hasValue)return {};
         if(hasId) {

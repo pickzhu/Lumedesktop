@@ -27,6 +27,40 @@ inline Json MetBody() {
     return {{"properties", {{"meta", {{"updated_at", "2026-09-17T01:00:00Z"}}},
         {"timeseries", points}}}};
 }
+inline Json OpenMeteoBody() {
+    // Now is 2026-09-17T03:35Z, i.e. 11:35 in Asia/Shanghai.
+    const auto start = *ParseLocalMinute("2026-09-17T00:00", 0);
+    Json times = Json::array(), temperatures = Json::array(), codes = Json::array(), dayFlags = Json::array();
+    for (int i = 0; i < 96; ++i) {
+        times.push_back(*FormatOffset(start + i * Hour, 480));
+        temperatures.push_back(20 + i % 12);
+        codes.push_back(i % 2 ? 51 : 3);
+        dayFlags.push_back(i % 24 >= 6 && i % 24 < 18 ? 1 : 0);
+    }
+    Json dates = Json::array(), highs = Json::array(), lows = Json::array(), dayCodes = Json::array();
+    Json sunrise = Json::array(), sunset = Json::array();
+    for (int i = 0; i < 3; ++i) {
+        const auto date = FormatOffset(start + i * Day, 480)->substr(0, 10);
+        dates.push_back(date);
+        highs.push_back(30);
+        lows.push_back(20);
+        dayCodes.push_back(3);
+        sunrise.push_back(date + "T06:00");
+        sunset.push_back(date + "T18:00");
+    }
+    return {
+        {"timezone", "Asia/Shanghai"}, {"utc_offset_seconds", 28800},
+        {"current", {{"time", "2026-09-17T11:35"},
+            {"temperature_2m", 23.4}, {"relative_humidity_2m", 60}, {"apparent_temperature", 24.1},
+            {"is_day", 1}, {"precipitation", 0}, {"weather_code", 3},
+            {"wind_speed_10m", 12.5}, {"wind_direction_10m", 350}, {"surface_pressure", 1013}}},
+        {"hourly", {{"time", times}, {"temperature_2m", temperatures},
+            {"weather_code", codes}, {"is_day", dayFlags}}},
+        {"daily", {{"time", dates}, {"weather_code", dayCodes},
+            {"temperature_2m_max", highs}, {"temperature_2m_min", lows},
+            {"sunrise", sunrise}, {"sunset", sunset}}}
+    };
+}
 inline std::string PublicPage(int start = 3, std::string date = "2026-09-22", std::string observed = "02:30") {
     Json hours = Json::array();
     for (int i = 0; i < 24; ++i) {

@@ -22,6 +22,8 @@ struct City {
     const char* name;
     double latitude, longitude;
 };
+// The id reserved for a place the user typed in instead of the device location.
+inline constexpr std::string_view CustomCityId = "custom";
 const std::array<City, 9>& Cities();
 // The page command carries a transient index. Preferences always store the stable ID.
 constexpr std::size_t SearchCityCapacity = 8192;
@@ -30,7 +32,9 @@ std::optional<std::string> SearchCityId(std::size_t index);
 bool ValidCity(std::string_view);
 std::optional<Location> NamedLocation(std::string_view);
 bool ValidLocation(const Location&);
-enum class Source { Qweather, MetNorway };
+// A place saved by the settings page: coordinates, a display name and an IANA zone.
+bool ValidPlace(const Location&);
+enum class Source { Qweather, MetNorway, OpenMeteo };
 struct ForecastHour {
     std::string time;
     double temperature = 0;
@@ -72,6 +76,10 @@ bool ValidSnapshot(const Snapshot&);
 
 std::optional<Snapshot> ParseMet(std::string_view body, const Location&,
     std::string_view cityId, Millis now, Millis fetchedAt, const LocalTime&);
+// Open-Meteo answers in the place's own local time (timezone=auto), so no
+// timezone port is needed. The body also carries the zone name it used.
+std::optional<Snapshot> ParseOpenMeteo(std::string_view body, const Location&,
+    std::string_view cityId, Millis now, Millis fetchedAt);
 // slug is the page's location (e.g. "tianhe-101280109"); when given, a district
 // is shown with its city ("广州 · 天河区").
 std::optional<Snapshot> ParseQweather(std::string_view html, const Location&,

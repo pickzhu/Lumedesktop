@@ -28,6 +28,8 @@ Stored Load(settings::IFileStore& files,const std::string& path){
     number("date",0,countdown::kLatestDate,stored.event.date);
     if(const auto found=json.find("yearly");found!=json.end()&&found->is_boolean())stored.event.yearly=found->get<bool>();
     if(const auto found=json.find("countUp");found!=json.end()&&found->is_boolean())stored.event.countUp=found->get<bool>();
+    if(const auto found=json.find("lunar");found!=json.end()&&found->is_boolean())stored.event.lunar=found->get<bool>();
+    number("lunarMonth",1,12,stored.event.lunarMonth);number("lunarDay",1,30,stored.event.lunarDay);
     number("style",1,kCountdownStyles,stored.look.style);number("color",0,0xffffff,stored.look.color);number("alpha",0,255,stored.look.alpha);
     number("accent",0,0xffffff,stored.look.accent);number("accentAlpha",0,255,stored.look.accentAlpha);
     return stored;
@@ -35,7 +37,8 @@ Stored Load(settings::IFileStore& files,const std::string& path){
 bool Save(settings::IFileStore& files,const std::string& path,const Stored& stored){
     if(path.empty())return true;
     const nlohmann::json json{{"version",1},{"preset",std::string(countdown::PresetName(stored.event.preset))},{"title",stored.event.title},
-        {"date",stored.event.date},{"yearly",stored.event.yearly},{"countUp",stored.event.countUp},{"style",stored.look.style},{"color",stored.look.color},
+        {"date",stored.event.date},{"yearly",stored.event.yearly},{"countUp",stored.event.countUp},{"lunar",stored.event.lunar},
+        {"lunarMonth",stored.event.lunarMonth},{"lunarDay",stored.event.lunarDay},{"style",stored.look.style},{"color",stored.look.color},
         {"alpha",stored.look.alpha},{"accent",stored.look.accent},{"accentAlpha",stored.look.accentAlpha}};
     const auto pending=path+".tmp";
     if(files.Write(pending,json.dump())&&files.Rename(pending,path))return true;
@@ -111,7 +114,9 @@ struct CountdownSession::Impl{
             L"\",\"accent\":\""+widget_session::ColorText(stored.look.accent)+L"\",\"preset\":\""+
             Wide(std::string(countdown::PresetName(stored.event.preset)))+L"\",\"title\":"+Quoted(Wide(reading.title))+
             L",\"date\":"+std::to_wstring(reading.set?calendar::DaysSinceUnixEpoch(reading.target):0)+
-            L",\"yearly\":"+(stored.event.yearly?L"true":L"false")+L",\"mode\":\""+(stored.event.countUp?L"up":L"down")+L"\""+L",\"days\":"+std::to_wstring(reading.set?reading.days:0)+
+            L",\"yearly\":"+(stored.event.yearly?L"true":L"false")+L",\"mode\":\""+(stored.event.countUp?L"up":L"down")+L"\""+
+            L",\"lunar\":"+(stored.event.lunar?L"true":L"false")+L",\"lunarMonth\":"+std::to_wstring(stored.event.lunarMonth)+
+            L",\"lunarDay\":"+std::to_wstring(stored.event.lunarDay)+L",\"days\":"+std::to_wstring(reading.set?reading.days:0)+
             L",\"set\":"+(reading.set?L"true":L"false");
     }
     bool Store(const Stored& next){
@@ -141,6 +146,8 @@ struct CountdownSession::Impl{
             if(shell.Busy())return false;
             auto event=stored.event;event.preset=countdown::Preset::Custom;
             if(title.size()>countdown::kTitleLimit)return false;
+            // The editor picks a Gregorian day, so a lunar choice no longer applies.
+            event.lunar=false;
             event.title=std::move(title);event.date=date;
             const bool saved=ApplyEvent(event);shell.Notify_(!saved);return saved;
         });
@@ -174,11 +181,37 @@ struct CountdownSession::Impl{
                 event.title=reading.title;if(reading.set)event.date=calendar::DaysSinceUnixEpoch(reading.target);
             }
             event.preset=preset;
-            if(preset!=countdown::Preset::Custom)event.countUp=false;  // A holiday is always counted down to.
+            if(preset!=countdown::Preset::Custom){event.countUp=false;event.lunar=false;}  // A holiday is always counted down to.
         }
-        else if(in(C::CountdownDateFirst,C::CountdownDateLast)){event.preset=countdown::Preset::Custom;event.date=offset(C::CountdownDateFirst);
+        else if(in(C::CountdownDateFirst,C::CountdownDateLast)){event.preset=countdown::Preset::Custom;event.date=offset(C::CountdownDateFirst);event.lunar=false;
             if(event.title.empty())event.title=countdown::Read(stored.event,today()).title;}
-        else if(command==C::CountdownYearlyOn||command==C::CountdownYearlyOff)event.yearly=command==C::CountdownYearlyOn;
+        else if(command==C::CountdownLunarOn){
+            // Keep the day currently shown when the calendar is switched, so the
+            // countdown does not jump to an unrelated date.
+            const auto reading=countdown::Read(stored.event,today());
+            const auto day=reading.set?reading.target:today();
+            event.preset=countdown::Preset::Custom;event.countUp=false;event.lunar=true;
+            // A lunar day has no year: it always repeats, and the settings page
+            // keeps the yearly switch on and read-only.
+            event.yearly=true;
+            if(const auto lunar=countdown::detail::LunarOf(day)){event.lunarMonth=lunar->first;event.lunarDay=lunar->second;}
+            if(event.title.empty())event.title=reading.title;
+        }
+        else if(command==C::CountdownLunarOff)event.lunar=false;
+        else if(in(C::CountdownLunarDateFirst,C::CountdownLunarDateLast)){
+            const int value=offset(C::CountdownLunarDateFirst)+101;
+            const int month=value/100,day=value%100;
+            if(month<1||month>12||day<1||day>30)return shell.State();
+            event.preset=countdown::Preset::Custom;event.countUp=false;event.lunar=true;
+            event.lunarMonth=month;event.lunarDay=day;
+            if(event.title.empty())event.title=countdown::Read(stored.event,today()).title;
+        }
+        else if(command==C::CountdownYearlyOn||command==C::CountdownYearlyOff){
+            // The lunar calendar stores only month and day, so the countdown
+            // always repeats; the visible switch is read-only in that mode.
+            if(event.lunar)return shell.State();
+            event.yearly=command==C::CountdownYearlyOn;
+        }
         else if(command==C::CountdownCountUpOn||command==C::CountdownCountUpOff){
             event.countUp=command==C::CountdownCountUpOn;
             if(event.countUp&&event.preset!=countdown::Preset::Custom){

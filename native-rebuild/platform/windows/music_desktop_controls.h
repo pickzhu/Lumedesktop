@@ -3,10 +3,12 @@
 #include "core/ui/music_page_protocol.h"
 #include "platform/windows/widget_ui/native_widget_window.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace lume::platform::windows {
 
@@ -24,12 +26,18 @@ MusicDesktopState ProjectMusicDesktopState(const music::MusicSnapshot&);
 std::optional<ui::MusicPageCommand> MusicDesktopCommand(
     const MusicDesktopState&, ui::MusicAction, double position = 0);
 
+// Account imports keep their cover outside the audio file, so a track whose
+// source is not a readable path asks its owner for the PNG bytes instead.
+// Runs on the cover worker: the owner must be thread-safe and must not touch
+// UI state.
+using MusicArtworkFallback = std::function<std::vector<std::uint8_t>(const music::Track&)>;
+
 // Resolves a track's cover (online URL or embedded local artwork) into a
 // data URL on a background worker, for surfaces that only draw data URLs.
 // UI-thread object; `wake` runs on the worker when a cover becomes ready.
 class MusicCoverResolver final {
 public:
-    explicit MusicCoverResolver(std::function<void()> wake);
+    explicit MusicCoverResolver(std::function<void()> wake, MusicArtworkFallback artwork = {});
     ~MusicCoverResolver();
     MusicCoverResolver(const MusicCoverResolver&) = delete;
     MusicCoverResolver& operator=(const MusicCoverResolver&) = delete;
@@ -58,6 +66,9 @@ public:
     MusicDesktopControls& operator=(const MusicDesktopControls&) = delete;
 
     void Update(const music::MusicSnapshot&);
+    // Cover bytes for tracks whose artwork is not inside a local file.
+    // UI thread only; forwarded to the cover worker.
+    void SetArtworkFallback(MusicArtworkFallback);
     // The snapshots that follow are of another program's playback, shown here
     // but not Lume's own: they are never published to the system media
     // controls (the system would hand them straight back as "now playing"),

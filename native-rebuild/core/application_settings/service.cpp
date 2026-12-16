@@ -129,6 +129,7 @@ bool Service::Save(const Preferences& preferences, bool saveAutostart, bool rest
                  decoded.preferences.gamePrograms != preferences.gamePrograms ||
                  decoded.preferences.interfaceScale != preferences.interfaceScale ||
                  decoded.preferences.updateReminders != preferences.updateReminders ||
+                 decoded.preferences.logLevel != preferences.logLevel ||
                  decoded.preferences.autostart != autostartIntent_)) {
                 Fail("preferences-save");
                 return false;
@@ -237,6 +238,16 @@ bool Service::SetUpdateReminders(bool enabled) {
     if (!Ready()) return false;
     auto next = state_.preferences;
     next.updateReminders = enabled;
+    return Save(next);
+}
+bool Service::SetLogLevel(const std::string& level) {
+    if (!Ready()) return false;
+    if (level != "off" && level != "error" && level != "warn" && level != "info" && level != "debug") {
+        Fail("preferences-save");
+        return false;
+    }
+    auto next = state_.preferences;
+    next.logLevel = level;
     return Save(next);
 }
 bool Service::SetWallpaperDirectory(const std::string& directory) {

@@ -14,7 +14,8 @@ class MusicLibraryCoordinator final {
 public:
     struct LibraryPort {
         std::function<void(bool)> setVisible;
-        std::function<bool(std::size_t, std::size_t)> page;
+        std::function<bool(std::size_t, std::size_t, std::string)> page;
+        std::function<bool()> revalidate;
         std::function<bool(std::string)> remove;
         std::function<bool(std::string, MusicLibraryPlaybackAction)> play;
         std::function<bool(const music::MusicSnapshot&)> saveQueue;
@@ -39,6 +40,8 @@ public:
     const nlohmann::json& Snapshot() const noexcept { return state_; }
 private:
     void Publish(const std::wstring&);
+    // Page-facing summary of one import, so a silent no-op is impossible.
+    void NotifyImport(const MusicLibraryImportResult&);
     bool available_;
     LibraryPort library_;
     PlaybackPort playback_;

@@ -67,6 +67,13 @@ const text={
     diagnosticCopied:'诊断摘要已复制，可直接发给 AI 或开发者。',
     diagnosticExported:'诊断包已导出。',diagnosticCleared:'本地诊断记录已清除。',diagnosticClearFailed:'原生记录暂不可清除，请稍后重试。',
     diagnosticClearConfirm:'确定清除问题记录和运行事件吗？',
+    logs:'日志',logLevel:'输出日志级别',
+    logsDescription:'Lume 会记录运行过程中的事件，便于在出问题时定位原因。日志只保留最近一周，超出的记录会被自动清理以节省磁盘空间。',
+    logsPrivacy:'日志只保存在本机，不会自动上传；其中不包含账号密码、登录凭据和播放地址参数。',
+    logFilterAll:'全部',logFilterError:'错误',logFilterWarn:'警告',logFilterInfo:'信息',logFilterDebug:'调试',
+    logLevelOff:'关闭',logLevelError:'仅错误',logLevelWarn:'警告及以上',logLevelInfo:'信息及以上',logLevelDebug:'调试（详细）',
+    logModuleAll:'全部模块',logRefresh:'刷新',logNewer:'上一页',logOlder:'更早的记录',logOpenFolder:'打开日志文件夹',
+    logPageCount:'第 {page} 页',logLoading:'正在读取日志…',logEmpty:'没有符合条件的日志记录。',logUnavailable:'宿主未连接，无法读取日志。',
   },
   en:{
     settings:'Settings',categories:'Settings categories',back:'Back',general:'General',performance:'Performance',user:'User settings',autostart:'Startup',updateReminders:'Update reminders',diagnostics:'Diagnostics & maintenance',support:'Report a problem',about:'About',agreement:'User agreement',
@@ -125,6 +132,13 @@ const text={
     diagnosticCopied:'Diagnostic summary copied. You can send it to the developer or AI.',
     diagnosticExported:'Diagnostic package exported.',diagnosticCleared:'Local diagnostic records cleared.',
     diagnosticClearFailed:'Native records could not be cleared. Try again later.',diagnosticClearConfirm:'Clear the issue note and runtime events?',
+    logs:'Logs',logLevel:'Log level',
+    logsDescription:'Lume records what happens while it runs so a problem can be traced. Only the last week is kept; older records are pruned to save disk space.',
+    logsPrivacy:'Logs stay on this computer and are never uploaded. They contain no passwords, sign-in credentials or playback URL parameters.',
+    logFilterAll:'All',logFilterError:'Errors',logFilterWarn:'Warnings',logFilterInfo:'Info',logFilterDebug:'Debug',
+    logLevelOff:'Off',logLevelError:'Errors only',logLevelWarn:'Warnings and above',logLevelInfo:'Info and above',logLevelDebug:'Debug (verbose)',
+    logModuleAll:'All modules',logRefresh:'Refresh',logNewer:'Newer',logOlder:'Older records',logOpenFolder:'Open log folder',
+    logPageCount:'Page {page}',logLoading:'Reading the log…',logEmpty:'No records match this filter.',logUnavailable:'The host is disconnected.',
   },
 };
 text['zh-TW']=Object.fromEntries(Object.entries(text['zh-CN']).map(([key,value])=>[
@@ -152,6 +166,7 @@ const sectionIcon={
   performance:icon('gauge','M256 8C119 8 8 119 8 256c0 61.4 22.3 117.6 59.2 161.1 5.3 6.3 13.1 9.9 21.3 9.9h31.1c11.5 0 20.9-9.3 20.9-20.9 0-5.5-2.2-10.7-6-14.6C105.3 359.3 88 309.3 88 256c0-92.6 75.4-168 168-168s168 75.4 168 168c0 53.3-17.3 103.3-46.5 135.5-3.8 3.9-6 9.1-6 14.6 0 11.5 9.3 20.9 20.9 20.9h31.1c8.2 0 16-3.6 21.3-9.9C489.7 373.6 512 317.4 512 256 512 119 401 8 256 8zM224 288a64 64 0 1 0 64-64 64 64 0 0 0-64 64zm167.8-104.2a16 16 0 0 0-22.6 0l-46.3 46.3a80 80 0 0 1 22.6 22.6l46.3-46.3a16 16 0 0 0 0-22.6z'),
   user:icon('user-gear','M256.5 8a120 120 0 1 1 0 240 120 120 0 1 1 0-240zM226.7 304l59.4 0 1.5 0c-12.9 26.8-7.8 58.2 11.5 79.5-20.2 22.3-24.8 55.8-9.4 83.4l22.5 40.4c.9 1.6 1.9 3.2 2.9 4.7l-237 0c-16.4 0-29.7-13.3-29.7-29.7 0-98.5 79.8-178.3 178.3-178.3zm205.9-56.4c0-13.3 10.7-24 24-24l48 0c13.3 0 24 10.7 24 24l0 6.1c0 18.9 24.1 32.8 40.5 23.4l5-2.9c11.6-6.7 26.5-2.6 33 9.1l22.4 40.2c6.2 11.2 2.6 25.2-8.2 32l-4.7 2.9c-16.2 10.1-16.2 39.9 0 50.1l4.6 2.9c10.8 6.8 14.5 20.8 8.3 32L607 483.8c-6.5 11.7-21.4 15.9-33 9.1l-4.9-2.9c-16.4-9.5-40.5 4.5-40.5 23.4l0 6.1c0 13.3-10.7 24-24 24l-48 0c-13.3 0-24-10.7-24-24l0-5.9c0-19-24.2-33-40.7-23.5l-4.8 2.8c-11.6 6.7-26.4 2.6-33-9.1l-22.6-40.4c-6.2-11.2-2.6-25.3 8.3-32.1l4.4-2.7c16.3-10.1 16.3-40.1 0-50.2l-4.5-2.8c-10.9-6.8-14.5-20.9-8.3-32.1l22.5-40.3c6.5-11.7 21.4-15.8 32.9-9.1l4.8 2.8c16.5 9.5 40.7-4.5 40.7-23.5l0-5.9zm99.9 136.2a52 52 0 1 0 -104 0 52 52 0 1 0 104 0z',640),
   autostart:icon('rocket','M128 320L24.5 320c-24.9 0-40.2-27.1-27.4-48.5L50 183.3C58.7 168.8 74.3 160 91.2 160l95 0c76.1-128.9 189.6-135.4 265.5-124.3 12.8 1.9 22.8 11.9 24.6 24.6 11.1 75.9 4.6 189.4-124.3 265.5l0 95c0 16.9-8.8 32.5-23.3 41.2l-88.2 52.9c-21.3 12.8-48.5-2.6-48.5-27.4L192 384c0-35.3-28.7-64-64-64l-.1 0zM400 160a48 48 0 1 0 -96 0 48 48 0 1 0 96 0z'),
+  logs:icon('file-lines','M128 0C92.7 0 64 28.7 64 64l0 384c0 35.3 28.7 64 64 64l256 0c35.3 0 64-28.7 64-64L448 155.9c0-17-6.7-33.3-18.7-45.3L365.3 18.7C353.3 6.7 337 0 320 0L128 0zM320 176l0-128 128 128-128 0zM144 320l224 0 0 32-224 0 0-32zm0 96l224 0 0 32-224 0 0-32zm0-192l96 0 0 32-96 0 0-32z'),
   diagnostics:icon('wrench','M497.9 115.7c-13.1-13.1-34.4-13.1-47.5 0l-59.1 59.1-44.1-44.1 59.1-59.1c13.1-13.1 13.1-34.4 0-47.5-57.6-57.6-151-57.6-208.6 0-37.8 37.8-50.2 91.7-37.3 140.3L29.8 334.9c-39.7 39.7-39.7 104 0 143.7s104 39.7 143.7 0l170.5-170.5c48.6 12.9 102.5.5 140.3-37.3 57.6-57.6 57.6-151 0-208.6zM125.6 435.8c-16 0-29-13-29-29s13-29 29-29 29 13 29 29-13 29-29 29z'),
   support:icon('message-exclamation','M64 0C28.7 0 0 28.7 0 64L0 352c0 35.3 28.7 64 64 64l96 0 0 80c0 6.1 3.4 11.6 8.8 14.3s11.9 2.1 16.8-1.5L309.3 416 448 416c35.3 0 64-28.7 64-64l0-288c0-35.3-28.7-64-64-64L64 0zM256 96c13.3 0 24 10.7 24 24l0 112c0 13.3-10.7 24-24 24s-24-10.7-24-24l0-112c0-13.3 10.7-24 24-24zM224 320a32 32 0 1 1 64 0 32 32 0 1 1 -64 0z'),
   about:icon('circle-info','M256 512a256 256 0 1 0 0-512 256 256 0 1 0 0 512zM224 160a32 32 0 1 1 64 0 32 32 0 1 1 -64 0zm-8 64l48 0c13.3 0 24 10.7 24 24l0 88 8 0c13.3 0 24 10.7 24 24s-10.7 24-24 24l-80 0c-13.3 0-24-10.7-24-24s10.7-24 24-24l24 0 0-64-24 0c-13.3 0-24-10.7-24-24s10.7-24 24-24z'),
@@ -184,6 +199,8 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
     <input type="checkbox" role="switch" data-setting="autostart"></label></div>
     <div class="application-settings__field"><label class="application-settings__switch-row"><span class="application-settings__label" data-settings-text="updateReminders"></span>
     <input type="checkbox" role="switch" data-setting="updateReminders"></label></div>
+    <label class="application-settings__field"><span class="application-settings__label" data-settings-text="logLevel"></span>
+    <select data-setting="logLevel"><option value="off" data-settings-text="logLevelOff"></option><option value="error" data-settings-text="logLevelError"></option><option value="warn" data-settings-text="logLevelWarn"></option><option value="info" data-settings-text="logLevelInfo"></option><option value="debug" data-settings-text="logLevelDebug"></option></select></label>
     <div class="application-settings__field" data-interface-scale-control>
     <div class="application-settings__label" data-settings-text="interfaceScale"></div>
     ${settingsRange('application-interface-scale','缩放比例',75,50,75,'%',true,'app-settings','interfaceScale')}</div>
@@ -211,6 +228,21 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
     <label class="application-settings__field"><span class="application-settings__label" data-settings-text="pauseAlgorithm"></span><select data-performance-setting="algorithm"><option value="foreground" data-settings-text="algorithmForeground"></option><option value="all" data-settings-text="algorithmAll"></option><option value="grid" data-settings-text="algorithmGrid"></option></select></label>
     </div></div>
     <div class="application-settings__panel" data-settings-panel="user" hidden><div data-account-host></div></div>
+    <div class="application-settings__panel application-settings__logs" data-settings-panel="logs" hidden>
+    <div class="application-settings__diagnostics-intro"><div class="application-settings__label" data-settings-text="logs"></div>
+    <p class="application-settings__description" data-settings-text="logsDescription"></p>
+    <p class="application-settings__privacy" data-settings-text="logsPrivacy"></p></div>
+    <div class="application-settings__log-toolbar">
+    <div class="application-settings__log-filters" role="group">
+    ${['all','error','warn','info','debug'].map(level=>`<button type="button" data-log-filter="${level}" aria-pressed="false" data-settings-text="logFilter${level[0].toUpperCase()+level.slice(1)}"></button>`).join('')}</div>
+    <select class="application-settings__log-select" data-log-module></select>
+    <button type="button" class="application-settings__log-button" data-log-action="refresh" data-settings-text="logRefresh"></button>
+    <button type="button" class="application-settings__log-button" data-log-action="open-folder" data-settings-text="logOpenFolder"></button></div>
+    <div class="application-settings__log-list" data-log-list role="log" tabindex="0"></div>
+    <div class="application-settings__log-footer">
+    <button type="button" class="application-settings__log-button" data-log-action="newer" data-settings-text="logNewer"></button>
+    <span class="application-settings__log-page" data-log-page-count></span>
+    <button type="button" class="application-settings__log-button" data-log-action="older" data-settings-text="logOlder"></button></div></div>
     <div class="application-settings__panel application-settings__diagnostics" data-settings-panel="support" hidden>
     <div class="application-settings__diagnostics-intro"><div class="application-settings__label" data-settings-text="support"></div>
     <p class="application-settings__description" data-settings-text="supportDescription"></p>
@@ -251,8 +283,8 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
   host.replaceChildren(root);
   const $=selector=>root.querySelector(selector),panels=[...root.querySelectorAll('[data-settings-panel]')];
   const account=mountAccount($('[data-account-host]'),{bridge,onBusyChange:onAccountBusyChange});
-  let state={revision:-1,language:'zh-CN',performanceSettings:{...defaultPerformanceSettings},autostart:true,updateReminders:true,busy:false,error:'',update:{status:'idle',version:'',progress:0}};
-  let confirmed={language:'zh-CN',performanceSettings:{...defaultPerformanceSettings},autostart:true,updateReminders:true,interfaceScale:75};
+  let state={revision:-1,language:'zh-CN',performanceSettings:{...defaultPerformanceSettings},autostart:true,updateReminders:true,logLevel:'info',busy:false,error:'',update:{status:'idle',version:'',progress:0}};
+  let confirmed={language:'zh-CN',performanceSettings:{...defaultPerformanceSettings},autostart:true,updateReminders:true,interfaceScale:75,logLevel:'info'};
   let section='general',pending=null,localError='',localNotice='',disposed=false,requested=false,
     displayLanguage='zh-CN',pendingDiagnosticClear=null;
   const scroll=new Map();
@@ -312,6 +344,9 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
       } else control.value=value;
       syncSettingsControlBusy(control,busy);
     });
+    const logLevel=$('[data-setting="logLevel"]');
+    if(logLevel){logLevel.value=effective('logLevel');syncSettingsControlBusy(logLevel,busy);}
+    syncLogs();
     const u=state.update,updateBusy=busy || ['checking','downloading','installing'].includes(u.status);
     for(const action of ['checkUpdate','downloadUpdate','installUpdate']) {
       const button=$(`[data-settings-action="${action}"]`);
@@ -381,6 +416,94 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
     }
   }
   let supportBusy=false,supportStatus='',supportChecks=null;
+  // 日志页：宿主按页返回（最新在前），游标由宿主给出，页面只负责翻页与渲染。
+  const logState={page:0,cursors:[null],records:[],hasMore:false,level:'all',module:'',
+    modules:new Set(),loading:false,queued:false,status:'',dirty:true,levelTouched:false};
+  // 「通用」里的输出级别同样作用于本页：用户没手动挑过芯片时，浏览阈值跟着它走。
+  const logLevelFloor=()=>{const value=state.logLevel||'info';return value==='off'?'all':value;};
+  function followLogLevel() {
+    if(logState.levelTouched)return;
+    const next=logLevelFloor();
+    if(next===logState.level)return;
+    logState.level=next;logState.dirty=true;
+  }
+  const logLabels=()=>text[effective('language')]||text['zh-CN'];
+  function requestLogPage(reset=false) {
+    if(disposed)return;
+    if(reset) {logState.page=0;logState.cursors=[null];}
+    if(logState.loading) {logState.queued=true;return;}
+    const before=logState.cursors[logState.page];
+    if(before===undefined)return;
+    logState.loading=true;logState.status='';
+    let sent=false;
+    try {sent=bridge?.logPage?.({before:before||'',level:logState.level,module:logState.module,limit:200})===true;} catch { /* 宿主未连接时显示提示。 */ }
+    if(!sent) {logState.loading=false;logState.status='unavailable';}
+    logState.dirty=true;syncLogs();
+  }
+  function syncLogs() {
+    const panel=$('[data-settings-panel="logs"]');
+    if(!panel)return;
+    const t=logLabels();
+    for(const button of panel.querySelectorAll('[data-log-filter]')) {
+      const selected=button.dataset.logFilter===logState.level;
+      button.classList.toggle('active',selected);
+      button.setAttribute('aria-pressed',String(selected));
+      button.disabled=logState.loading;
+    }
+    const select=panel.querySelector('[data-log-module]');
+    if(select) {
+      const names=[...logState.modules].sort();
+      if(select.dataset.count!==String(names.length)) {
+        select.replaceChildren();
+        const all=doc.createElement('option');
+        all.value='';all.textContent=t.logModuleAll;select.append(all);
+        for(const name of names) {
+          const option=doc.createElement('option');
+          option.value=name;option.textContent=name;select.append(option);
+        }
+        select.dataset.count=String(names.length);
+      }
+      select.value=logState.module;
+      select.disabled=logState.loading;
+    }
+    const list=panel.querySelector('[data-log-list]');
+    if(list && logState.dirty) {
+      list.replaceChildren();
+      if(!logState.records.length) {
+        const empty=doc.createElement('p');
+        empty.className='application-settings__log-empty';
+        empty.textContent=logState.loading?t.logLoading:logState.status==='unavailable'?t.logUnavailable:t.logEmpty;
+        list.append(empty);
+      } else {
+        const fragment=doc.createDocumentFragment();
+        for(const record of logState.records) {
+          const level=['error','warn','info','debug'].includes(record.level)?record.level:'info';
+          const row=doc.createElement('div');
+          row.className='application-settings__log-row';row.dataset.logLevel=level;
+          const time=doc.createElement('span');
+          time.className='application-settings__log-time';time.textContent=String(record.time||'').slice(5);
+          const tag=doc.createElement('span');
+          tag.className='application-settings__log-level';
+          tag.textContent=level==='error'?'E':level==='warn'?'W':level==='debug'?'D':'I';
+          const module=doc.createElement('span');
+          module.className='application-settings__log-module';module.textContent=record.module||'—';
+          const body=doc.createElement('span');
+          body.className='application-settings__log-text';body.textContent=String(record.text??'');
+          row.append(time,tag,module,body);fragment.append(row);
+        }
+        list.append(fragment);
+      }
+      logState.dirty=false;
+    }
+    const count=panel.querySelector('[data-log-page-count]');
+    if(count) count.textContent=t.logPageCount.replace('{page}',String(logState.page+1));
+    const newer=panel.querySelector('[data-log-action="newer"]');
+    if(newer) newer.disabled=logState.loading||logState.page===0;
+    const older=panel.querySelector('[data-log-action="older"]');
+    if(older) older.disabled=logState.loading||!logState.hasMore;
+    const refresh=panel.querySelector('[data-log-action="refresh"]');
+    if(refresh) refresh.disabled=logState.loading;
+  }
   function syncSupport() {
     const t=text[effective('language')]||text['zh-CN'];
     const status=$('[data-support-status]');
@@ -414,6 +537,7 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
     panel.scrollTop=scroll.get(section) || 0;
     sync();
     if(section==='diagnostics')try {bridge?.diagnostics?.('snapshot');} catch {}
+    if(section==='logs') {followLogLevel();requestLogPage(true);}
     if(section==='support'){supportChecks=null;syncSupport();try {bridge?.diagnosticReport?.('self-check');} catch {}}
     return root;
   }
@@ -463,6 +587,17 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
       }
       return true;
     }
+    if(message?.type==='log-page') {
+      if(!Array.isArray(message.records))return false;
+      logState.loading=false;
+      logState.records=message.records.filter(record=>record && typeof record.text==='string');
+      logState.hasMore=message.hasMore===true;
+      logState.cursors[logState.page+1]=logState.hasMore?String(message.before||''):null;
+      for(const record of logState.records) if(typeof record.module==='string' && record.module) logState.modules.add(record.module);
+      logState.dirty=true;syncLogs();
+      if(logState.queued) {logState.queued=false;requestLogPage(false);}
+      return true;
+    }
     if(!validApplicationSettingsState(message))return false;
     if(message.revision<=state.revision)return true;
     const showFolderChange=state.revision>=0 && section==='general' && !root.hidden &&
@@ -471,7 +606,8 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
     state={...message,update:{...message.update}};
     // settled 快照始终携带 native 已确认值；回滚失败也必须显示实际值，不能捏造恢复成功。
     if(!message.busy)confirmed={language:message.language,performanceSettings:{...message.performanceSettings},
-      autostart:message.autostart,updateReminders:message.updateReminders??true,interfaceScale:message.interfaceScale??75};
+      autostart:message.autostart,updateReminders:message.updateReminders??true,interfaceScale:message.interfaceScale??75,
+      logLevel:message.logLevel??'info'};
     if(pending && !message.busy && message.revision>pending.revision)pending=null;
     localError='';sync();
     if(showFolderChange)$('[data-directory-notice]').closest('.application-settings__field').scrollIntoView?.({block:'nearest'});
@@ -488,6 +624,21 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
       return;
     }
     if(button.dataset.settingsSection) {render(button.dataset.settingsSection);return;}
+    if(button.dataset.logFilter) {
+      if(logState.level!==button.dataset.logFilter) {
+        logState.level=button.dataset.logFilter;logState.levelTouched=true;logState.dirty=true;requestLogPage(true);
+      }
+      return;
+    }
+    if(button.dataset.logAction) {
+      if(button.disabled)return;
+      const action=button.dataset.logAction;
+      if(action==='refresh')requestLogPage(true);
+      else if(action==='older') {if(logState.hasMore&&logState.cursors[logState.page+1]){logState.page+=1;requestLogPage(false);}}
+      else if(action==='newer') {if(logState.page>0){logState.page-=1;requestLogPage(false);}}
+      else if(action==='open-folder')try {bridge?.diagnosticReport?.('open-logs','');} catch { /* 宿主不可用时不提示。 */ }
+      return;
+    }
     if(button.dataset.settingsAction && !button.disabled && button.getAttribute('aria-disabled')!=='true')
       request(button.dataset.settingsAction);
     if(button.dataset.supportAction) {
@@ -574,12 +725,24 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
       const next={...effective('performanceSettings'),[performanceKey]:event.target.type==='checkbox'?event.target.checked:event.target.value};
       request('performanceSettings',{value:next});return;
     }
+    if(event.target.dataset.logModule!==undefined) {
+      const value=String(event.target.value||'');
+      if(value!==logState.module) {logState.module=value;logState.dirty=true;requestLogPage(true);}
+      return;
+    }
     const key=event.target.dataset.setting;
-    if(!['language','autostart','updateReminders'].includes(key))return;
+    if(!['language','autostart','updateReminders','logLevel'].includes(key))return;
     if(event.target.getAttribute('aria-disabled')==='true') {sync();return;}
-    const value=key==='language'?event.target.value:event.target.checked;
+    const value=key==='language'||key==='logLevel'?event.target.value:event.target.checked;
     if(key==='language' && !['zh-CN','zh-TW','en'].includes(value)) {sync();return;}
+    if(key==='logLevel' && !['off','error','warn','info','debug'].includes(value)) {sync();return;}
     request(key,{value});
+    // 级别开关同时控制本页阈值：下次进入「日志」就按新级别取页，手动挑过芯片后不再覆盖。
+    if(key==='logLevel') {
+      const next=value==='off'?'all':value;
+      logState.levelTouched=false;
+      if(logState.level!==next) {logState.level=next;logState.dirty=true;}
+    }
   };
   const onInput=event=>{
     if(DIAGNOSTICS_ENABLED&&event.target.dataset.diagnosticField && diagnostics) diagnostics.saveNote(readDiagnosticNote());

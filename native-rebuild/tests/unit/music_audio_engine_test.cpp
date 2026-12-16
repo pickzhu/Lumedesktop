@@ -138,9 +138,13 @@ int main(int argc, char** argv) {
     Expect(Eventually([&] { const auto energy = audio.Analysis().energy; return energy > 0.07 && energy < 0.10; }),
         "analysis follows actual output gain");
     Expect(audio.Pause() && audio.Analysis().energy == 0, "pause drops stale analysis");
+    Expect(!audio.Playing(), "pause stops reporting playback at once");
+    // The taper renders into the queued tail before the device is paused, so
+    // the output clock keeps running for kFadeMs + the queued drain.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1600));
     const auto paused = audio.Position();
     std::this_thread::sleep_for(std::chrono::milliseconds(60));
-    Expect(std::abs(audio.Position() - paused) < 0.02, "pause stops the output clock");
+    Expect(std::abs(audio.Position() - paused) < 0.02, "pause stops the output clock once the taper ends");
     Expect(audio.Seek(1.2) && audio.Analysis().energy == 0 && audio.Play(), "seek drops old buffers");
     Expect(Eventually([&] { return audio.Position() > 1.25; }), "seeked silence actually plays");
     Expect(audio.Analysis().energy == 0, "decoded silence never produces fabricated energy");

@@ -27,7 +27,7 @@ export const initialState = () => ({
     focus:25,shortBreak:5,longBreak:15,rounds:4,autoStart:true,sound:true,phase:"focus",timing:false,round:1,completed:0,remaining:1500,instance:1,instances:1},
   pomodoroStatus:"loading",pomodoroError:"",pomodoroLoadStatus:"fresh",pomodoroMaterialStatus:"inactive",
   countdown:{enabled:false,running:false,locked:false,material:"frosted-glass",width:400,height:190,style:"1",color:"#ffffff",accent:"#ffffff",
-    preset:"springFestival",title:"春节",date:0,yearly:false,mode:"down",days:0,set:false,instance:1,instances:1},
+    preset:"springFestival",title:"春节",date:0,yearly:false,mode:"down",lunar:false,lunarMonth:1,lunarDay:1,days:0,set:false,instance:1,instances:1},
   countdownStatus:"loading",countdownError:"",countdownLoadStatus:"fresh",countdownMaterialStatus:"inactive",
   moments:{enabled:false,running:false,locked:false,material:"frosted-glass",width:400,height:190,style:"1",interval:8,shuffle:false,items:[],instance:1,instances:1},
   momentsStatus:"loading",momentsError:"",momentsLoadStatus:"fresh",momentsMaterialStatus:"inactive",
@@ -70,7 +70,7 @@ export const initialState = () => ({
   ...initialIslandState(),
   wallpaper:{revision:-1,status:"idle",error:"",loadStatus:"fresh",playerAvailable:false,
     catalogStatus:"idle",catalogError:"",catalog:[],library:[],likedIds:[],displays:[],
-    download:{id:"",status:"idle",received:0,total:0,error:""},downloadQueue:[],pauseFullscreen:false},
+    download:{id:"",status:"idle",received:0,total:0,error:""},downloadQueue:[],pauseFullscreen:false,weatherFollow:false},
   wallpaperStatus:"loading",wallpaperRequestRevision:null,wallpaperCatalogRequested:false,
   wallpaperEngagement:emptyWallpaperEngagement(),
   wallpaperAccount:{revision:-1,status:"signed-out",id:""},
@@ -285,7 +285,7 @@ export function reduce(state, event) {
       if(m.type==="weather-state") {
         const pending=state.weatherStatus==="saving"&&m.result==="snapshot";
         const {enabled,running,locked,material,width,height,city,style="1"}=m;
-        return {...state,weather:{enabled,running,locked,material,width,height,city,style,instance:m.instance,instances:m.instances},
+        return {...state,weather:{enabled,running,locked,material,width,height,city,style,instance:m.instance,instances:m.instances,place:m.place||null},
           weatherError:m.error,weatherLoadStatus:m.loadStatus,weatherMaterialStatus:m.materialStatus,
           weatherStatus:pending?"saving":m.error||m.loadStatus==="failed"?"error":m.saved?"saved":m.loadStatus==="recovered"?"recovered":"idle",
           weatherData:{loading:m.loading,error:m.weatherError,cacheWriteFailed:m.cacheWriteFailed,hasWeather:m.hasWeather,systemLocation:m.systemLocation,

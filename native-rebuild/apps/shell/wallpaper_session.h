@@ -86,6 +86,10 @@ public:
     // False guarantees that this request cannot change the mode later.
     void SetGameIdle(bool idle);  // UI thread, transient across all displays
     bool SetPerformanceSettings(const application_settings::Preferences::PerformanceSettings& settings);
+    // Thread-safe. Call from the weather worker with the latest reading; the
+    // actor applies a matching library wallpaper on its next poll when the
+    // weather-following option is enabled.
+    void SetWeather(int weatherCode,bool isDay);
     bool SetBalancedMode(bool enabled);
     void HandlePage(const ui::WallpaperPageCommand&,HWND owner=nullptr);
     // Batch-local path deduplication, at most 32 successful imports, first error retained.

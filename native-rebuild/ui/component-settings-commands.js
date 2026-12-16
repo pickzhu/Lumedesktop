@@ -29,6 +29,7 @@ const toggles={
     'organizer','icons','taskbar','minimize','radial','dock'].map(scope=>[`${scope}-toggle`,[scope,'enabled','enabled']])),
   'pomodoro-autoStart':['pomodoro','autoStart','autoStart'],'pomodoro-sound':['pomodoro','sound','sound'],
   'countdown-yearly':['countdown','yearly','yearly'],
+  'countdown-lunar':['countdown','lunar','lunar'],
   'moments-shuffle':['moments','shuffle','shuffle'],
   'dock-reflection':['dock','reflection','reflection'],'dock-show-running':['dock','showRunning','showRunning'],
   ...Object.fromEntries(['animation','animateRestore','animateLaunch','animateClose'].map(key=>['dock-'+key,['dock',key,key]])),
@@ -54,6 +55,14 @@ export function createComponentSettingsCommands({getState,request,send,showNotic
   return {
     select(id,value) {
       if(Object.hasOwn(selects,id)){request(...selects[id],value);return true;}
+      if(id==='countdown-lunar-month'||id==='countdown-lunar-day'){
+        const p=getState().countdown;
+        const month=id==='countdown-lunar-month'?Number(value):(p.lunarMonth||1);
+        const day=id==='countdown-lunar-day'?Number(value):(p.lunarDay||1);
+        if(Number.isInteger(month)&&Number.isInteger(day)&&month>=1&&month<=12&&day>=1&&day<=30)
+          request('countdown','lunarDate',month*100+day);
+        return true;
+      }
       if(Object.hasOwn(dockRanges,id)){request('dock',dockRanges[id],Number(value));return true;}
       if(id==='dynamicIsland-layer') {
         if(['desktop','above'].includes(value))request('dynamicIsland','topmost',value==='above');

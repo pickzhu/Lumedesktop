@@ -22,9 +22,19 @@ std::optional<MusicLibraryCommand> ParseMusicLibraryCommand(std::wstring_view me
         command.action = json.at("action").get<std::string>();
         if (command.action == "snapshot") {
             if (json.size() != 3) return {};
+        } else if (command.action == "revalidate") {
+            // Availability-only recheck: the reply is a normal page state.
+            if (json.size() != 3) return {};
         } else if (command.action == "page") {
-            if (json.size() != 5 || !json.at("offset").is_number_integer() ||
+            // An optional account narrows the page to one music account; the
+            // page then reports that account's own total and slice.
+            if ((json.size() != 5 && json.size() != 6) || !json.at("offset").is_number_integer() ||
                 !json.at("limit").is_number_integer()) return {};
+            if (json.contains("account")) {
+                if (!json.at("account").is_string()) return {};
+                command.account = json.at("account").get<std::string>();
+                if (command.account != "local" && command.account != "nas") return {};
+            }
             const auto offset = json.at("offset").get<std::int64_t>();
             const auto limit = json.at("limit").get<std::int64_t>();
             if (offset < 0 || offset > 4096 || limit < 1 || limit > 100) return {};

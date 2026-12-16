@@ -46,6 +46,7 @@ bool MusicDesktopControls::Configure(const widget::Preferences& prefs) {
 }
 void MusicDesktopControls::SetMaterialSelectionHandler(MaterialHandler handler) { fake.material = std::move(handler); }
 void MusicDesktopControls::SetGlassScope(std::uint32_t) {}
+void MusicDesktopControls::SetArtworkFallback(MusicArtworkFallback) {}
 bool MusicDesktopControls::Show() {
     ++fake.shows;
     if (fake.failShow > 0) { --fake.failShow; return false; }

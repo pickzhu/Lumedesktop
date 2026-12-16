@@ -35,10 +35,16 @@ struct IslandReminderTick {
 class IslandReminderScheduler final {
 public:
     static constexpr std::uint64_t IdleBreakMillis = 5 * 60 * 1000;
+    // A lock at least this long counts as a break for the sitting timer.
+    static constexpr std::uint64_t RestBreakMillis = 10 * 60 * 1000;
     static constexpr std::uint64_t MaxTickGapMillis = 2 * 60 * 1000;
     static constexpr std::uint64_t MaxWeatherAgeMillis = 90 * 60 * 1000;
     static constexpr std::size_t MaxNoticesPerTick = 7;
     std::vector<IslandReminderNotice> Tick(const IslandNotificationSettings&, const IslandReminderTick&);
+    // The bedtime reminder is once per night. The caller persists this value so
+    // restarting Lume inside the grace window cannot fire it a second time.
+    std::optional<std::int64_t> SleepBedDay() const { return sleepBedDay_; }
+    void RestoreSleepBedDay(std::optional<std::int64_t> day) { sleepBedDay_ = day; }
 private:
     struct Interval { bool active = false; int minutes = 0; std::uint64_t elapsed = 0; };
     struct WeatherAlert { std::wstring key; std::optional<std::uint64_t> lastAt; };
@@ -53,6 +59,10 @@ private:
     bool offWorkPresent_ = false;
     unsigned waterCount_ = 0;
     Interval water_, stand_;
+    // A lock longer than the rest threshold is a real break: the sitting
+    // interval starts over when the user comes back. Shorter locks only pause.
+    bool standLocked_ = false;
+    std::uint64_t standLockStartMs_ = 0;
     std::string sleepSettings_;
     std::string offWorkSettings_;
     std::wstring weatherCity_, weatherFingerprint_;

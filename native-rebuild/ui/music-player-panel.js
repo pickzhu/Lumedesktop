@@ -34,12 +34,21 @@ export function updateMusicPlayerPanel(root,{state,view,preferences,background,g
     if(state.current)title.setAttribute(key,value);
     else title.removeAttribute(key);
   }
-  const cover=panel.querySelector('.MusicPanelCover'),source=state.current?.artwork;
+  const cover=panel.querySelector('.MusicPanelCover'),source=state.current?.artwork,id=state.current?.id||'';
   let image=cover.querySelector('img');
-  if(!source)image?.remove();
+  if(!source) { if(image && image.dataset.musicCoverId!==id) image?.remove(); }
   else if(!image||image.getAttribute('src')!==source) {
-    if(!image){image=panel.ownerDocument.createElement('img');image.dataset.musicImage='';image.alt='专辑封面';image.draggable=false;cover.append(image);}
-    image.hidden=false;image.src=source;
+    // The view owns the cover (blob copy first). Re-pointing an image that already
+    // painted this track at a fresh lease URL only makes the browser reload it, which
+    // is the visible flicker, so a painted picture is left alone.
+    const painted=image?.dataset.musicCoverId||'';
+    if(!(painted===id && image.naturalWidth>0 && !image.hidden) &&
+       !(painted===id && image.dataset.musicCoverSrc===source)) {
+      if(!image){image=panel.ownerDocument.createElement('img');image.dataset.musicImage='';image.alt='专辑封面';image.draggable=false;cover.append(image);}
+      image.dataset.musicCoverId=id;
+      image.dataset.musicCoverSrc=source;
+      image.hidden=false;image.src=source;
+    }
   }
   updateMusicSettings(panel,preferences,{getFontLabel});
   updateMusicBackground(panel,background);

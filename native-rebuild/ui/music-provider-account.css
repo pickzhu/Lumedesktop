@@ -15,6 +15,23 @@
 .MusicProviderDialog h2 { display: flex; align-items: center; gap: 12px; margin: 0; padding-right: 28px; font-size: 20px; line-height: 30px; text-align: left; overflow-wrap: anywhere; }
 .MusicProviderDialog h2 .MusicProviderBadge { width: 30px; height: 30px; font-size: 15px; }
 .MusicProviderLoginLayout { display: grid; grid-template-columns: 208px minmax(0,1fr); min-height: 420px; }
+/* Provider QR pane and the Synology pane share the right column, one at a time. */
+.MusicProviderPanes { display: flex; flex-direction: column; min-width: 0; }
+.MusicNasPane { text-align: left; }
+/* The pane header carries one initial, never the wrapping "NAS" label. */
+.MusicNasPane h2 .MusicProviderBadge { flex: 0 0 30px; width: 30px; height: 30px; border-radius: 50%; font-size: 14px; letter-spacing: 0; white-space: nowrap; }
+.MusicNasPaneBody { display: flex; flex: 1; flex-direction: column; gap: 14px; min-width: 0; padding-top: 22px; }
+/* Signed-in NAS account mirrors the platform profile: avatar card, name, meta, actions. */
+.MusicNasProfileName { margin: 0; font-size: 26px; line-height: 1.3; font-weight: 700; }
+.MusicNasProfileMeta { margin-top: 10px; color: rgba(255,255,255,.55); font-size: 13px; }
+.MusicNasProfile [data-nas-message] { font-size: 12px; color: #fca5a5; }
+/* A NAS account has no avatar, so the brand initial stands in for the photo. */
+.MusicNasMonogram { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; background: #0f766e; color: #fff; font-size: 40px; font-weight: 800; line-height: 1; }
+.MusicProviderAvatarMonogram { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; background: #0f766e; color: #fff; font-size: 15px; font-weight: 800; line-height: 1; }
+.MusicNasStatus { margin: 0; font-size: 13px; color: rgba(255,255,255,.62); }
+/* Sits right of 登录并同步 and must not inherit the dialog's paragraph margin. */
+.MusicNasPaneBody .MusicNasStatus { margin: 0; }
+.MusicProviderBadge[data-provider="nas"] { background: #0f766e; font-size: 10px; letter-spacing: -.2px; }
 .MusicProviderLoginContent { display: flex; flex-direction: column; min-width: 0; padding: 28px 30px; }
 .MusicProviderDetailLayout { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-width: 0; padding-top: 24px; }
 .MusicProviderDetailCopy { min-width: 0; }
@@ -28,6 +45,7 @@
 .MusicProviderTabs button[aria-pressed="true"] { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.08); }
 .MusicProviderTabs button[aria-pressed="true"]::before { content: ''; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; border-radius: 2px; background: #34d399; }
 .MusicProviderTabs .MusicProviderBadge { flex: 0 0 32px; width: 32px; height: 32px; font-size: 15px; }
+.MusicProviderTabs .MusicProviderBadge[data-provider="nas"] { font-size: 11px; }
 .MusicProviderPlatformCopy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
 .MusicProviderPlatformCopy strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .MusicProviderPlatformCopy small { color: rgba(255,255,255,.45); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -103,7 +121,7 @@
 }
 @media (max-width:520px) {
   .MusicProviderLoginLayout { grid-template-columns: minmax(0,1fr); }
-  .MusicProviderTabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 2px; padding: 36px 8px 10px; border-right: 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .MusicProviderTabs { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 2px; padding: 36px 8px 10px; border-right: 0; border-bottom: 1px solid rgba(255,255,255,.08); }
   .MusicProviderTabs button { flex-direction: column; gap: 5px; padding: 8px 2px; text-align: center; }
   .MusicProviderTabs .MusicProviderBadge { flex-basis: 28px; width: 28px; height: 28px; font-size: 13px; }
   .MusicProviderPlatformCopy { width: 100%; }

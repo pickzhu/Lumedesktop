@@ -25,6 +25,8 @@ constexpr std::size_t kMaxScanFiles = 1024;
 constexpr std::size_t kMaxScanEntries = 16384;
 constexpr std::size_t kMaxArtworkFiles = 256;
 constexpr std::uint64_t kMaxArtworkDiskBytes = 64ull * 1024 * 1024;
+constexpr std::size_t kMaxFolders = 32;
+constexpr std::size_t kMaxFoldersBytes = 16 * 1024;
 
 struct Handle {
     HANDLE value = INVALID_HANDLE_VALUE;
@@ -149,6 +151,38 @@ fs::path ArtworkPath(const fs::path& root, const music::LibraryEntry& entry) {
 bool Png(const std::string& bytes) {
     return bytes.size() >= 8 && bytes.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) == 0;
 }
+
+std::uint64_t Fnv(std::string_view value) {
+    std::uint64_t hash = 1469598103934665603ull;
+    for (const unsigned char c : value) {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+bool RemoteKey(const std::string& identity) { return identity.rfind("r-", 0) == 0; }
+
+// WebDAV gateways re-serialize timestamps across reconnects, so a network file can
+// report a write time that differs by a second or two without the bytes changing.
+bool SameMoment(const music::LibraryEntry& entry, const music::LocalMusicFileInfo& file) {
+    if (entry.modified == file.modified) return true;
+    if (!(RemoteKey(entry.identity) || RemoteKey(file.identity))) return false;
+    constexpr std::uint64_t kTolerance = 20000000ull; // 2 seconds in FILETIME ticks
+    const auto delta = entry.modified > file.modified ? entry.modified - file.modified
+                                                      : file.modified - entry.modified;
+    return delta <= kTolerance;
+}
+
+// Local entries additionally require the file identity to match. Network sources are
+// keyed by path+size+write time, and a redirector may still hand back a fresh key, so
+// identical content alone is enough there.
+bool Changed(const music::LibraryEntry& entry, const music::LocalMusicFileInfo& file) {
+    const bool sameContent = file.bytes == entry.bytes && SameMoment(entry, file);
+    if (!sameContent) return true;
+    if (file.identity == entry.identity) return false;
+    return !(RemoteKey(entry.identity) || RemoteKey(file.identity));
+}
 }
 
 struct MusicLibrarySession::Impl {
@@ -165,14 +199,53 @@ struct MusicLibrarySession::Impl {
         return true;
     }
 
+    // App-served catalogs (network accounts) have no local file to inspect.
+    bool Managed(std::string_view source) const {
+        if (source.rfind("synology://", 0) != 0) return false;
+        return options.managedSource && options.managedSource(source);
+    }
+
     void Revalidate() {
         for (const auto& entry : library.Entries()) {
+            if (Managed(entry.track.source)) {
+                library.SetAvailability(entry.track.id, {});
+                continue;
+            }
             const auto file = music::InspectLocalMusicFile(Wide(entry.track.source));
             auto unavailable = file.error;
-            if (unavailable.empty() && (file.identity != entry.identity ||
-                file.bytes != entry.bytes || file.modified != entry.modified)) unavailable = "changed";
+            if (unavailable.empty() && Changed(entry, file)) unavailable = "changed";
             library.SetAvailability(entry.track.id, std::move(unavailable));
         }
+    }
+
+    // Folders the user imported are remembered so the library can rescan them later
+    // instead of asking the user to pick the same music folder again.
+    std::vector<std::wstring> LoadFolders() const {
+        std::string bytes;
+        if (Read(options.root / "folders.json", kMaxFoldersBytes, bytes) != ReadResult::Ok) return {};
+        const auto json = Json::parse(bytes, nullptr, false);
+        if (json.is_discarded() || !json.is_object()) return {};
+        std::vector<std::wstring> folders;
+        for (const auto& item : json.value("folders", Json::array())) {
+            if (!item.is_string()) continue;
+            const auto text = item.get<std::string>();
+            if (text.empty() || text.size() > 4096) continue;
+            auto folder = Wide(text);
+            if (folder.empty() || folders.size() == kMaxFolders) continue;
+            folders.push_back(std::move(folder));
+        }
+        return folders;
+    }
+
+    bool SaveFolders(const std::vector<std::wstring>& folders) {
+        Json json = {{"version", 1}, {"folders", Json::array()}};
+        for (const auto& folder : folders) {
+            const auto text = lume::text::Utf8(folder);
+            if (!text.empty()) json["folders"].push_back(text);
+        }
+        Handle lock;
+        if (!Lock(options.root, lock)) return false;
+        return AtomicWrite(options.root / "folders.json", json.dump(-1, ' ', false), kMaxFoldersBytes);
     }
 
     bool Restore() {
@@ -277,10 +350,20 @@ struct MusicLibrarySession::Impl {
             if (!file.error.empty()) { fail(input, file.error); return; }
             if (!visited.insert(file.identity).second) { ++result.unchanged; return; }
             const auto* existing = next.FindIdentity(file.identity);
+            if (!existing) {
+                // Same file re-keyed by a network redirector: match by source so a re-import
+                // refreshes it instead of adding a duplicate row.
+                for (const auto& candidate : next.Entries())
+                    if (candidate.track.source == file.track.source) { existing = &candidate; break; }
+            }
             music::LibraryEntry entry;
             entry.track = file.track;
             entry.identity = file.identity; entry.bytes = file.bytes; entry.modified = file.modified;
-            if (existing && existing->bytes == file.bytes && existing->modified == file.modified) {
+            const bool same = existing && existing->bytes == file.bytes && SameMoment(*existing, file);
+            // A track imported before its volume could be read (e.g. WebDAV mapping) keeps empty
+            // metadata; re-reading the index must repair it instead of treating it as untouched.
+            const bool repair = same && (existing->track.duration <= 0.0 || existing->track.artwork.empty());
+            if (same && !repair) {
                 entry.track = existing->track;
                 entry.track.source = file.track.source;
             } else {
@@ -292,9 +375,13 @@ struct MusicLibrarySession::Impl {
                 entry.track.artist = metadata.artist;
                 entry.track.album = metadata.album;
                 entry.track.duration = metadata.duration;
-                if (!metadata.artworkPng.empty()) {
-                    if (CacheArtwork(entry, metadata.artworkPng)) entry.track.artwork = "music-artwork:" + entry.track.id;
+                auto artwork = metadata.artworkPng;
+                if (artwork.empty()) artwork = music::ReadSidecarArtwork(Wide(file.track.source));
+                if (!artwork.empty()) {
+                    if (CacheArtwork(entry, artwork)) entry.track.artwork = "music-artwork:" + entry.track.id;
                     else result.warnings.push_back({input, "artwork-save-failed"});
+                } else if (existing) {
+                    entry.track.artwork = existing->track.artwork;
                 }
             }
             switch (next.Upsert(std::move(entry))) {
@@ -305,6 +392,8 @@ struct MusicLibrarySession::Impl {
             case music::LibraryChange::Invalid: fail(input, "invalid-track"); break;
             }
         };
+        auto folders = LoadFolders();
+        bool foldersDirty = false;
         for (std::size_t input = 0; input < paths.size() && !stop(); ++input) {
             if (!music::IsLocalMusicPath(paths[input])) { fail(input, "invalid-path"); continue; }
             const auto path = fs::path(paths[input]).lexically_normal();
@@ -312,6 +401,9 @@ struct MusicLibrarySession::Impl {
             if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
                 add(path, input); continue;
             }
+            const auto folder = path.wstring();
+            if (std::find(folders.begin(), folders.end(), folder) == folders.end() &&
+                folders.size() < kMaxFolders) { folders.push_back(folder); foldersDirty = true; }
             std::vector<std::pair<fs::path, unsigned>> pending{{path, 0}};
             while (!pending.empty() && !stop()) {
                 const auto [directory, depth] = std::move(pending.back());
@@ -340,6 +432,89 @@ struct MusicLibrarySession::Impl {
             result.error = error;
             result.added = result.updated = 0;
         } else error.clear();
+        if (foldersDirty) SaveFolders(folders);
+        return result;
+    }
+
+    // Commits a catalog the app resolved itself (a network account): the app owns title,
+    // artist, album, duration, source and cover bytes, so nothing is inspected on disk.
+    MusicLibraryImportResult ImportRemote(const std::vector<MusicLibraryRemoteTrack>& tracks,
+        bool prune) {
+        MusicLibraryImportResult result;
+        if (!Restore()) { result.error = error; return result; }
+        auto next = library;
+        std::set<std::string> live;
+        for (std::size_t index = 0; index < tracks.size(); ++index) {
+            if (options.cancelled && options.cancelled()) {
+                result.error = error = "cancelled";
+                result.added = result.updated = 0;
+                return result;
+            }
+            const auto& item = tracks[index];
+            const auto fail = [&](const char* reason) {
+                if (result.failures.size() < kMaxScanFiles) result.failures.push_back({index, reason});
+            };
+            music::LibraryEntry entry;
+            entry.track = item.track;
+            entry.identity = item.identity;
+            entry.bytes = item.bytes > 0 && item.bytes <= 512ull * 1024 * 1024 ? item.bytes : 1;
+            entry.modified = 0;
+            if (entry.identity.empty() || entry.identity.size() > 128 || entry.track.source.empty() ||
+                entry.track.source.size() > 4096 || !(entry.track.duration >= 0.0)) {
+                fail("invalid-track");
+                continue;
+            }
+            if (!live.insert(entry.identity).second) { ++result.unchanged; continue; }
+            const auto* existing = next.FindIdentity(entry.identity);
+            if (!existing && next.Entries().size() >= next.Capacity()) { fail("library-full"); continue; }
+            if (existing) {
+                entry.track.id = existing->track.id;
+            } else {
+                // Ids must stay "local-<digits>"; probe forward until one is free.
+                auto number = Fnv(entry.identity);
+                std::string id;
+                for (unsigned attempt = 0; attempt < 64; ++attempt) {
+                    id = "local-" + std::to_string(number++);
+                    if (!next.Find(id)) break;
+                    id.clear();
+                }
+                if (id.empty()) { fail("library-full"); continue; }
+                entry.track.id = id;
+            }
+            const auto artwork = "music-artwork:" + entry.track.id;
+            const bool cached = existing && existing->track.id == entry.track.id &&
+                existing->track.artwork == artwork;
+            if (item.artworkPng.empty()) {
+                entry.track.artwork = existing ? existing->track.artwork : std::string();
+            } else if (cached || CacheArtwork(entry, item.artworkPng)) {
+                entry.track.artwork = artwork;
+            } else {
+                fail("artwork-save-failed");
+                entry.track.artwork = existing ? existing->track.artwork : std::string();
+            }
+            switch (next.Upsert(std::move(entry))) {
+            case music::LibraryChange::Added: ++result.added; break;
+            case music::LibraryChange::Updated: ++result.updated; break;
+            case music::LibraryChange::Unchanged: ++result.unchanged; break;
+            case music::LibraryChange::Full: fail("library-full"); break;
+            case music::LibraryChange::Invalid: fail("invalid-track"); break;
+            }
+        }
+        std::size_t removed = 0;
+        if (prune) {
+            std::vector<std::string> stale;
+            for (const auto& candidate : next.Entries()) {
+                if (candidate.track.source.rfind("synology://", 0) != 0) continue;
+                if (!live.count(candidate.identity)) stale.push_back(candidate.track.id);
+            }
+            for (const auto& id : stale) if (next.Remove(id)) ++removed;
+        }
+        if ((result.added || result.updated || removed) && !Commit(next)) {
+            result.error = error;
+            result.added = result.updated = 0;
+        } else {
+            error.clear();
+        }
         return result;
     }
 
@@ -376,12 +551,10 @@ struct MusicLibrarySession::Impl {
         if (!Restore()) return {};
         const auto* entry = library.Find(id);
         if (!entry || !entry->unavailable.empty()) return {};
-        const auto file = music::InspectLocalMusicFile(Wide(entry->track.source));
-        if (!file.error.empty() || file.identity != entry->identity || file.bytes != entry->bytes ||
-            file.modified != entry->modified) return {};
         const auto path = ArtworkPath(options.root, *entry);
-        std::string png;
-        if (Read(path, music::kMaxMusicArtworkBytes, png) == ReadResult::Ok && Png(png)) {
+        const auto cached = [&]() -> std::optional<std::string> {
+            std::string png;
+            if (Read(path, music::kMaxMusicArtworkBytes, png) != ReadResult::Ok || !Png(png)) return {};
             Handle touch;
             touch.value = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr,
                 OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -389,20 +562,35 @@ struct MusicLibrarySession::Impl {
             GetSystemTimeAsFileTime(&now);
             if (touch.Regular()) SetFileTime(touch.value, nullptr, nullptr, &now);
             return png;
-        }
+        };
+        if (Managed(entry->track.source)) return cached();
+        const auto file = music::InspectLocalMusicFile(Wide(entry->track.source));
+        if (!file.error.empty() || file.identity != entry->identity || file.bytes != entry->bytes ||
+            file.modified != entry->modified) return {};
+        if (auto png = cached()) return png;
         const auto metadata = music::ReadMusicMetadata(Wide(entry->track.source));
         if (metadata.artworkPng.empty()) return {};
         CacheArtwork(*entry, metadata.artworkPng);
         return metadata.artworkPng;
     }
 
-    std::wstring State(std::size_t offset, std::size_t limit) const {
+    // account: "" (everything), "local" (imported files) or "nas" (an account's
+    // catalog). The page shows one account at a time, so the slice and its total
+    // must both describe that account only.
+    std::wstring State(std::size_t offset, std::size_t limit, std::string_view account = {}) const {
         Json tracks = Json::array();
         const auto& entries = library.Entries();
         limit = std::min<std::size_t>(limit, 256);
-        const auto begin = std::min(offset, entries.size()), end = begin + std::min(limit, entries.size() - begin);
-        for (auto i = begin; i < end; ++i) {
-            const auto& entry = entries[i];
+        std::size_t total = 0, begin = 0;
+        for (const auto& entry : entries) {
+            if (!InAccount(entry.track.source, account)) continue;
+            if (total++ < offset) ++begin;
+        }
+        std::size_t skip = begin, taken = 0;
+        for (const auto& entry : entries) {
+            if (!InAccount(entry.track.source, account)) continue;
+            if (skip) { --skip; continue; }
+            if (taken++ >= limit) break;
             const auto& track = entry.track;
             tracks.push_back({{"id", track.id}, {"title", track.title}, {"artist", track.artist},
                 {"album", track.album}, {"source", ""}, {"artwork", track.artwork},
@@ -410,8 +598,16 @@ struct MusicLibrarySession::Impl {
                 {"error", entry.unavailable}});
         }
         return Wide(Json{{"version", 1}, {"scope", "musicLibrary"}, {"type", "state"}, {"loaded", loaded},
-            {"error", error}, {"total", entries.size()}, {"offset", begin}, {"limit", limit},
+            {"error", error}, {"total", total}, {"offset", begin}, {"limit", limit},
+            {"account", std::string(account)},
             {"tracks", std::move(tracks)}}.dump());
+    }
+
+    static bool InAccount(std::string_view source, std::string_view account) {
+        const bool nas = source.rfind("synology://", 0) == 0;
+        if (account == "nas") return nas;
+        if (account == "local") return !nas;
+        return true;
     }
 
     MusicLibrarySessionOptions options;
@@ -434,21 +630,48 @@ MusicLibraryImportResult MusicLibrarySession::Import(const std::vector<std::wstr
         MusicLibraryImportResult result; result.error = impl_->error; return result;
     }
 }
+MusicLibraryImportResult MusicLibrarySession::SyncFolders() {
+    try {
+        auto folders = impl_->LoadFolders();
+        if (folders.empty()) { MusicLibraryImportResult result; result.error = "no-folders"; return result; }
+        auto result = impl_->Import(folders);
+        result.background = true;
+        return result;
+    } catch (...) {
+        impl_->error = "import-failed";
+        MusicLibraryImportResult result; result.error = impl_->error; return result;
+    }
+}
 std::vector<music::Track> MusicLibrarySession::Tracks() {
     if (!Restore()) return {};
     impl_->Revalidate();
     return impl_->library.Tracks();
 }
+void MusicLibrarySession::Revalidate() {
+    // Availability is cached in the index at restore time. A volume that appears
+    // later (RaiDrive/DAV mapping, a USB disk) only becomes playable once this runs
+    // again, so the page can ask for a recheck without re-importing anything.
+    try { if (impl_->Restore()) impl_->Revalidate(); }
+    catch (...) { impl_->error = "index-unreadable"; }
+}
 std::optional<music::Track> MusicLibrarySession::Resolve(std::string_view id) {
     if (!Restore()) return {};
     const auto* entry = impl_->library.Find(id);
     if (!entry) return {};
+    if (impl_->Managed(entry->track.source)) return entry->track;
     const auto file = music::InspectLocalMusicFile(Wide(entry->track.source));
     auto unavailable = file.error;
-    if (unavailable.empty() && (file.identity != entry->identity ||
-        file.bytes != entry->bytes || file.modified != entry->modified)) unavailable = "changed";
+    if (unavailable.empty() && Changed(*entry, file)) unavailable = "changed";
     impl_->library.SetAvailability(id, unavailable);
     return unavailable.empty() ? std::optional<music::Track>(entry->track) : std::nullopt;
+}
+MusicLibraryImportResult MusicLibrarySession::ImportRemote(
+    const std::vector<MusicLibraryRemoteTrack>& tracks, bool prune) {
+    try { return impl_->ImportRemote(tracks, prune); }
+    catch (...) {
+        impl_->error = "import-failed";
+        MusicLibraryImportResult result; result.error = impl_->error; return result;
+    }
 }
 bool MusicLibrarySession::Remove(std::string_view id) {
     if (!Restore()) return false;
@@ -462,8 +685,8 @@ bool MusicLibrarySession::SaveQueue(const music::MusicSnapshot& snapshot) {
 std::optional<music::MusicSnapshot> MusicLibrarySession::RestoredQueue() {
     try { return impl_->RestoredQueue(); } catch (...) { impl_->error = "queue-unreadable"; return {}; }
 }
-std::wstring MusicLibrarySession::State(std::size_t offset, std::size_t limit) const {
-    return impl_->State(offset, limit);
+std::wstring MusicLibrarySession::State(std::size_t offset, std::size_t limit, std::string_view account) const {
+    return impl_->State(offset, limit, account);
 }
 std::optional<std::string> MusicLibrarySession::Artwork(std::string_view id) {
     try { return impl_->Artwork(id); } catch (...) { impl_->error = "artwork-unavailable"; return {}; }

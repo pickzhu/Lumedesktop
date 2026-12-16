@@ -13,6 +13,7 @@ constexpr Millis MaxTime = 253402300799999LL;
 constexpr std::size_t CacheLimit = 8 * ProviderMaxBytes + 16384;
 constexpr auto PublicOrigin = "https://www.qweather.com";
 constexpr auto MetUrl = "https://api.met.no/weatherapi/locationforecast/2.0/compact";
+constexpr auto OpenMeteoUrl = "https://api.open-meteo.com/v1/forecast";
 struct Cancelled {};
 void Check(const Cancellation& cancel) { if (cancel.Cancelled()) throw Cancelled{}; }
 bool Time(Millis time) { return time >= 0 && time <= MaxTime; }
@@ -131,7 +132,7 @@ struct WeatherProvider::State {
         try { response = transport(request, cancel); }
         catch (...) { Check(cancel); return {}; }
         Check(cancel);
-        if (response.body.size() > request.maxBytes) return {};
+        if (response.body.size() > request.maxBytes) { response.status = -1; response.body.clear(); return response; }
         return response;
     }
     std::optional<Snapshot> Public(std::string_view city, const Location& location,
@@ -181,7 +182,9 @@ struct WeatherProvider::State {
         } catch (const Cancelled&) { throw; }
         catch (...) { publicRetryAt = Add(Now(), delay); return {}; }
     }
-    ProviderResult Met(std::string_view city, const Location& location,
+    // Reachability fallback only. MET's global model is coarser over southern
+    // China, so it is used when the Open-Meteo host cannot be contacted at all.
+    ProviderResult MetNorway(std::string_view city, const Location& location,
         const std::string& key, const Cancellation& cancel) {
         auto now = Now();
         auto existing = Find(metCache, key);
@@ -227,6 +230,61 @@ struct WeatherProvider::State {
             return {{}, ProviderError::Unavailable, metRetryAt};
         }
     }
+    // Runtime forecast source: Open-Meteo with its ICON model. MET Norway was
+    // the previous source, but its global model reported clear skies over
+    // Guangzhou on a rainy overcast afternoon; ICON follows the observed field
+    // far more closely across southern China.
+    ProviderResult Met(std::string_view city, const Location& location,
+        const std::string& key, const Cancellation& cancel) {
+        auto now = Now();
+        auto existing = Find(metCache, key);
+        if (existing != metCache.end() && now < existing->fetchedAt) {
+            metCache.erase(existing); existing = metCache.end();
+        }
+        if (existing != metCache.end() && existing->expires > now) {
+            auto snapshot = ParseOpenMeteo(existing->body, location, city, now, existing->fetchedAt);
+            if (snapshot) {
+                snapshot->sourceUrl = OpenMeteoUrl;
+                return {std::move(snapshot), ProviderError::None, 0};
+            }
+            metCache.erase(existing); existing = metCache.end();
+        }
+        if (now < metRetryAt) return {{}, ProviderError::RetryDelayed, metRetryAt};
+        Millis delay = 60000;
+        try {
+            const auto url = std::string(OpenMeteoUrl) + "?latitude=" +
+                Coordinate(location.latitude) + "&longitude=" + Coordinate(location.longitude) +
+                "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,"
+                "precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure"
+                "&hourly=temperature_2m,weather_code,is_day"
+                "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset"
+                "&timezone=auto&forecast_days=3&models=icon_seamless";
+            auto response = Request(url, true, cancel);
+            now = Now();
+            // A blocked or unreachable Open-Meteo endpoint (status 0 means the
+            // connection itself failed) falls back to MET Norway, which stays
+            // reachable behind restrictive proxies. Parse errors do not.
+            if (response.status == 0) return MetNorway(city, location, key + "|met", cancel);
+            if (response.status != 200 && response.status != 203) {
+                if (response.status != 0) delay = std::max<Millis>(60000, RetryDelay(response.retryAfter, now, Ttl));
+                throw std::runtime_error("Open-Meteo weather request failed");
+            }
+            auto body = std::move(response.body);
+            auto snapshot = ParseOpenMeteo(body, location, city, now, now);
+            if (!snapshot) throw std::runtime_error("Invalid Open-Meteo weather data");
+            Check(cancel);
+            const auto expires = ParseHttpDate(response.expires);
+            Store(metCache, MetCache{key, std::move(body), {}, now,
+                expires && *expires > now ? std::min(*expires, Add(now, Day)) : Add(now, Ttl)});
+            metRetryAt = 0;
+            snapshot->sourceUrl = OpenMeteoUrl;
+            return {std::move(snapshot), ProviderError::None, 0};
+        } catch (const Cancelled&) { throw; }
+        catch (...) {
+            metRetryAt = Add(Now(), delay);
+            return {{}, ProviderError::Unavailable, metRetryAt};
+        }
+    }
 };
 WeatherProvider::WeatherProvider(HttpTransport transport, Clock clock, LocalTime local)
     : state_(std::make_unique<State>(std::move(transport), std::move(clock), std::move(local))) {}
@@ -239,9 +297,14 @@ ProviderResult WeatherProvider::Fetch(std::string_view city, const Location& loc
         if (now < state_->previousTime) state_->publicRetryAt = state_->metRetryAt = 0;
         state_->previousTime = now;
         const auto key = Coordinate(location.latitude) + "," + Coordinate(location.longitude);
-        // Use the openly documented MET Norway forecast as the sole runtime
-        // source. The QWeather parser and bounded cache remain for reading
-        // historical cache files, but no new request is made to that site.
+        // The QWeather public page is served from the domestic network and is
+        // the only source reachable without a proxy, so it is tried first for
+        // Chinese places. Open-Meteo (ICON) then MET Norway stay as fallbacks
+        // for places outside China and for the occasional scraping failure.
+        if (location.timezone.empty() || location.timezone == "Asia/Shanghai") {
+            if (auto public_ = state_->Public(city, location, key + "|qw", cancel))
+                return {std::move(public_), ProviderError::None, 0};
+        }
         return state_->Met(city, location, key, cancel);
     } catch (const Cancelled&) { return {{}, ProviderError::Cancelled, 0}; }
     catch (...) { return {{}, ProviderError::Unavailable, 0}; }
@@ -297,3 +360,4 @@ std::size_t WeatherProvider::CachedBodyBytes() const {
     return size;
 }
 }
+

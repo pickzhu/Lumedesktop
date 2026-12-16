@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <ctime>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -121,6 +123,15 @@ Reply ErrorReply(std::string error) {
 bool RetryablePoll(std::string_view error) {
     return error == "network" || error == "service" || error == "qq-status-response";
 }
+// A saved identity is shown as-is while it is this fresh; older than that and a
+// background check runs (the saved identity still stays on screen meanwhile).
+constexpr std::int64_t IdentityFreshSeconds = 24 * 60 * 60;
+std::int64_t NowSeconds() { return static_cast<std::int64_t>(std::time(nullptr)); }
+// Failures that say nothing about the session: the saved identity must survive them.
+bool TransientFailure(std::string_view error) {
+    return error == "network" || error == "service" || error == "timeout" ||
+        error == "unavailable" || error == "rate-limited";
+}
 }
 
 std::optional<MusicProviderAccountCommand> ParseMusicProviderAccountCommand(std::wstring_view input) noexcept {
@@ -217,20 +228,104 @@ struct MusicProviderAccountSession::Impl {
         return entry.action == "refresh" &&
             (entry.reply.status == "loading" || entry.reply.status == "error");
     }
+    static std::string ProviderName(Provider provider) {
+        const auto* name = Name(provider);
+        return name ? std::string(name) : std::string();
+    }
+    void EnsureIdentityLocked() {
+        if (identityLoaded) return;
+        identityLoaded = true;
+        profiles = LoadAccountIdentity(options.root);
+        if (!profiles.is_object() || !profiles.contains("providers") || !profiles.at("providers").is_object())
+            profiles = Json{{"version", 1}, {"providers", Json::object()}};
+    }
+    // Saved public profile, so a restart can show the account before the network
+    // answers. Returns false when nothing is known for this provider, which is not
+    // the same thing as a saved "signed-out".
+    bool CachedLocked(std::size_t index, Reply& reply, std::int64_t& savedAt) const {
+        savedAt = 0;
+        if (!profiles.is_object() || !profiles.contains("providers")) return false;
+        const auto& providers = profiles.at("providers");
+        const auto name = ProviderName(Providers[index]);
+        if (!providers.contains(name) || !providers.at(name).is_object()) return false;
+        const auto& item = providers.at(name);
+        const auto status = item.value("status", std::string{});
+        savedAt = item.value("savedAt", std::int64_t{0});
+        if (status == "signed-in") {
+            reply.status = "signed-in";
+            reply.userId = item.value("userId", std::string{});
+            reply.displayName = item.value("displayName", std::string{});
+            reply.avatarUrl = item.value("avatarUrl", std::string{});
+            reply.loginMode = "qr";
+            if (reply.userId.empty() || reply.displayName.empty() || !PublicText(reply.userId, 128) ||
+                !PublicText(reply.displayName, 256)) return false;
+            if (!PublicImageUrl(reply.avatarUrl)) reply.avatarUrl.clear();
+            return true;
+        }
+        if (status == "signed-out") {
+            reply.status = "signed-out";
+            reply.loginMode = "qr";
+            return true;
+        }
+        return false;
+    }
+    void StoreIdentityLocked(std::size_t index, const Reply& reply) {
+        if (options.verification || options.root.empty()) return;
+        if (reply.status != "signed-in" && reply.status != "signed-out" && reply.status != "expired") return;
+        EnsureIdentityLocked();
+        if (!profiles.contains("providers") || !profiles["providers"].is_object())
+            profiles["providers"] = Json::object();
+        const auto name = ProviderName(Providers[index]);
+        if (reply.status == "signed-in")
+            profiles["providers"][name] = Json{{"status", "signed-in"}, {"userId", reply.userId},
+                {"displayName", reply.displayName}, {"avatarUrl", reply.avatarUrl}, {"savedAt", NowSeconds()}};
+        else
+            profiles["providers"][name] = Json{{"status", "signed-out"}, {"userId", ""},
+                {"displayName", ""}, {"avatarUrl", ""}, {"savedAt", NowSeconds()}};
+        SaveAccountIdentity(options.root, profiles);
+    }
+    // Start-of-run pass over providers this process has not looked at yet. A saved
+    // identity is shown immediately; only a missing or day-old one costs a network
+    // check, and that check runs without putting the account back into "loading".
+    bool InitializeLocked() {
+        EnsureIdentityLocked();
+        const auto now = NowSeconds();
+        bool scheduled = false;
+        for (std::size_t index = 0; index < entries.size(); ++index) {
+            auto& entry = entries[index];
+            if (entry.initialized) continue;
+            entry.initialized = true;
+            std::int64_t savedAt = 0;
+            Reply cached;
+            const bool known = CachedLocked(index, cached, savedAt);
+            if (known && cached.status == "signed-in") {
+                entry.reply = cached;
+                entry.committed = cached;
+            } else if (known && cached.status == "signed-out") {
+                entry.reply = cached;
+                entry.committed = {};
+                entry.committed.status = "signed-out";
+            } else {
+                entry.reply.status = "loading";
+            }
+            if (!known || savedAt <= 0 || now - savedAt >= IdentityFreshSeconds) {
+                entry.action = "restore";
+                entry.pending = true;
+                ++entry.generation;
+                scheduled = true;
+            }
+        }
+        return scheduled;
+    }
     std::wstring HandlePage(const MusicProviderAccountCommand& command) {
         std::lock_guard lock(mutex);
         if (closed) return StateLocked();
         if (command.action == "snapshot") {
-            bool scheduled = false;
-            for (auto& entry : entries) if (!entry.initialized) {
-                entry.initialized = true;
-                entry.action = "restore";
-                entry.pending = true;
-                entry.reply.status = "loading";
-                ++entry.generation;
-                scheduled = true;
-            }
-            if (scheduled) { ChangedLocked(); StartLocked(); }
+            std::size_t uninitialized = 0;
+            for (const auto& entry : entries) if (!entry.initialized) ++uninitialized;
+            const bool scheduled = InitializeLocked();
+            if (uninitialized) ChangedLocked();
+            if (scheduled) { StartLocked(); condition.notify_all(); }
             return StateLocked();
         }
         const auto index = static_cast<std::size_t>(command.provider);
@@ -349,14 +444,24 @@ struct MusicProviderAccountSession::Impl {
             return;
         }
         entry.pollFailures = 0;
-        if (action == "refresh" && reply.status == "error" && entry.committed.status == "signed-in") {
-            const auto error = reply.error; reply = entry.committed; reply.status = "error"; reply.error = error;
+        // A transport hiccup says nothing about the session: keep the identity that
+        // was already shown (and saved) instead of painting the account as broken.
+        if ((action == "restore" || action == "refresh") && reply.status == "error" &&
+            entry.committed.status == "signed-in" && TransientFailure(reply.error)) {
+            const auto error = reply.error;
+            reply = entry.committed;
+            // The explicit sync button may still surface the failure; a silent
+            // background restore may not.
+            if (action == "refresh") { reply.status = "error"; reply.error = error; }
         }
         entry.polling = reply.status == "authorizing";
         if (entry.polling) entry.due = std::min(expires, Clock::now() + options.pollInterval);
         else { reply.qrImage.clear(); reply.qrText.clear(); reply.phase.clear(); }
         if (reply.status == "signed-in" || reply.status == "signed-out" ||
-            ((action == "restore" || action == "refresh") && reply.status == "expired")) entry.committed = reply;
+            ((action == "restore" || action == "refresh") && reply.status == "expired")) {
+            entry.committed = reply;
+            StoreIdentityLocked(index, entry.committed);
+        }
         entry.reply = std::move(reply); ChangedLocked();
     }
     bool PrepareRuntime(std::size_t index, std::uint64_t generation, const std::string& action,
@@ -530,12 +635,11 @@ struct MusicProviderAccountSession::Impl {
         // A completed attempt (success, expiry, or exhausted retries) starts the
         // next failure budget from zero.
         entry.pollFailures = 0;
-        if (action == "refresh" && entry.committed.status == "signed-in") {
-            if (reply.status == "error") {
+        if ((action == "restore" || action == "refresh") && entry.committed.status == "signed-in") {
+            if (reply.status == "error" && TransientFailure(reply.error)) {
                 const auto error = reply.error;
                 reply = entry.committed;
-                reply.status = "error";
-                reply.error = error;
+                if (action == "refresh") { reply.status = "error"; reply.error = error; }
             } else if (reply.status == "signed-in" && reply.userId == entry.committed.userId) {
                 if (reply.avatarUrl.empty()) reply.avatarUrl = entry.committed.avatarUrl;
                 if (reply.memberships.empty()) reply.memberships = entry.committed.memberships;
@@ -588,8 +692,32 @@ struct MusicProviderAccountSession::Impl {
             ((action == "restore" || action == "refresh") && reply.status == "expired")) {
             if (reply.status != "error") entry.committed = reply;
         }
+        StoreIdentityLocked(index, entry.committed);
         entry.reply = std::move(reply);
         ChangedLocked();
+    }
+    // Runs on the worker thread: start the provider host now, then quietly settle the
+    // accounts this process has not looked at for a day. No page has asked yet, so
+    // nothing is painted as loading and a failure stays silent.
+    void WarmUp() {
+        if (options.runtime) {
+            try { options.runtime->Warm([this] { return stopped.load(); }); }
+            catch (...) { /* A cold start that fails is retried by the first request. */ }
+        } else if (options.prepareRuntime) {
+            try { options.prepareRuntime([this] { return stopped.load(); }, {}); } catch (...) {}
+        }
+        std::lock_guard lock(mutex);
+        if (closed) return;
+        const bool scheduled = InitializeLocked();
+        if (scheduled) { ChangedLocked(); condition.notify_all(); }
+    }
+    void Warm() {
+        std::lock_guard lock(mutex);
+        if (closed || warmed) return;
+        warmed = true;
+        warming = true;
+        StartLocked();
+        condition.notify_all();
     }
     void Run() {
         for (;;) {
@@ -601,6 +729,12 @@ struct MusicProviderAccountSession::Impl {
                 if (closed && entry.action != "logout") continue;
                 if (entry.pending || (entry.polling && entry.due <= Clock::now())) { index = i; break; }
                 if (entry.polling) next = std::min(next, entry.due);
+            }
+            if (index == entries.size() && warming) {
+                warming = false;
+                lock.unlock();
+                WarmUp();
+                continue;
             }
             if (index == entries.size()) {
                 if (next == Clock::time_point::max()) {
@@ -642,6 +776,9 @@ struct MusicProviderAccountSession::Impl {
     bool notification = false, closed = false, finished = true;
     std::string preparationError;
     bool runtimePrepared = false;
+    // Saved public profiles, read once; see platform/windows/music_provider_credentials.
+    Json profiles = Json::object();
+    bool identityLoaded = false, warmed = false, warming = false;
 };
 
 MusicProviderAccountSession::MusicProviderAccountSession(MusicProviderAccountOptions options)
@@ -656,6 +793,7 @@ std::optional<std::wstring> MusicProviderAccountSession::DrainNotification() {
     return impl_->StateLocked();
 }
 void MusicProviderAccountSession::CancelActive() { impl_->CancelActive(); }
+void MusicProviderAccountSession::Warm() { impl_->Warm(); }
 void MusicProviderAccountSession::Shutdown() { impl_->Shutdown(); }
 bool MusicProviderAccountSession::HasWork() const {
     std::lock_guard lock(impl_->mutex);

@@ -4,6 +4,7 @@
 #include "platform/windows/music_host_client.h"
 #include "platform/windows/music_local_files.h"
 #include "platform/windows/music_local_lyrics.h"
+#include "platform/windows/music_online_cache.h"
 #include "vendor/nlohmann/json.hpp"
 
 #include <windows.h>
@@ -697,6 +698,7 @@ private:
         state.accountSignedIn = options.accountSignedIn && options.accountSignedIn();
         state.error = error;
         if (audioRequested) state.audio = audio;
+        if (options.content.artworkUrl) state.artwork = options.content.artworkUrl;
         return ui::EncodeMusicPageState(state);
     }
 
@@ -995,6 +997,24 @@ private:
                                           const std::function<bool()>& abort = {}) {
         music::ResolvedAudioSource source;
         source.url = target.current->source;
+        if (!OnlineTrack(*target.current) && options.resolveLocalSource &&
+            target.current->source.find("://") != std::string::npos) {
+            // An imported account track: the adapter turns it into a cached local file.
+            const auto cancelled = [this, target, abort] { return !IsCurrent(target) || (abort && abort()); };
+            std::string path;
+            try { path = options.resolveLocalSource(*target.current, cancelled); }
+            catch (...) { return {}; }
+            if (cancelled() || path.empty() || path.size() > 4096 ||
+                path.find_first_of("\r\n") != std::string::npos || path.find('\0') != std::string::npos) {
+                lume::platform::windows::diag::Log("music",
+                    "account track unresolved for " + target.current->id +
+                    (cancelled() ? " (cancelled)" : ""));
+                return {};
+            }
+            source.url = std::move(path);
+            source.quality.clear();
+            return source;
+        }
         if (OnlineTrack(*target.current)) {
             const auto cancelled = [this, target, abort] { return !IsCurrent(target) || (abort && abort()); };
             {
@@ -1022,6 +1042,26 @@ private:
                 !(TrackProvider(*target.current) == "kugou" && music::IsKugouHttpAudioUrl(source.url))) {
                 LogAudioResolveFailure(TrackProvider(*target.current), "unavailable");
                 return {};
+            }
+            // A platform track streams from its CDN on every play. Keep the bytes that
+            // were actually listened to, per track and per quality, so the next play of
+            // the same song opens the file instead of downloading it again.
+            {
+                const auto provider = TrackProvider(*target.current);
+                // The requested level is the stable key: the provider reports its own
+                // label for the same stream (Hi-Res vs lossless for one file), which
+                // used to store the same bytes twice under two names.
+                const auto quality = target.quality.empty() ? source.quality : target.quality;
+                const auto cached = platform::FindOnlineAudioCache(provider, target.current->id, quality);
+                if (!cached.empty()) {
+                    lume::platform::windows::diag::Log("music", "online cache hit " + cached);
+                    source.url = cached;
+                } else {
+                    lume::platform::windows::diag::Log("music", "online cache miss " + std::string(provider) +
+                        "|" + target.current->id + "|" + quality);
+                    platform::CacheOnlineAudio(provider, target.current->id, target.current->title,
+                        quality, source.url);
+                }
             }
         }
         if (source.url.empty() || source.url.size() > 4096 || source.url.rfind("online:", 0) == 0 ||
@@ -1294,6 +1334,11 @@ private:
                     resolvedBitrate = source.bitrate;
                     resolvedCurrent = std::move(source.current);
                     if (!IsCurrent(target)) { resolvedSource.clear(); return; }
+                } else if (target.current->source.find("://") != std::string::npos) {
+                    // An imported account track is an indirection, not a file: the host can
+                    // only open paths, so resolve it to the cached copy here (this runs on
+                    // the playback worker, so a first-play download never blocks the UI).
+                    resolvedSource = ResolveAudio(target).url;
                 }
                 if (resolvedSource.empty() || resolvedSource.size() > 4096 ||
                     resolvedSource.rfind("online:", 0) == 0 ||

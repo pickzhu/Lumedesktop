@@ -16,6 +16,9 @@ public:
     bool Available() const;
     void Prepare(const music::auth::Cancelled& = {},
         const std::function<void(std::string_view)>& phase = {});
+    // Starts the provider host ahead of first use so the music pages never pay
+    // the Node cold start. Safe to call while other requests are running.
+    void Warm(const music::auth::Cancelled& = {});
     void Shutdown();
     bool SourceAllowed(std::string_view) const;
 private:

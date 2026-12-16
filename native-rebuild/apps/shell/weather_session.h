@@ -21,6 +21,8 @@ public:
     // Whose glass settings and corner radius this widget uses (glass_scope.h).
     void SetGlassScope(uint32_t scope);
     std::optional<std::wstring> HandlePage(ui::PageCommand);
+    // Saves a hand-entered place from the settings page and refreshes the widget.
+    std::optional<std::wstring> HandlePlace(weather::Location);
     std::wstring State()const;
     void Shutdown();
     bool Running()const;

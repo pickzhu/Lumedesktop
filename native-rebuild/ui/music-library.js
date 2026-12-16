@@ -13,12 +13,23 @@ const artwork=value=>{
 
 export function validMusicLibraryCommand(action,fields) {
   if(action==='snapshot')return exact(fields,[]);
-  if(action==='page')return exact(fields,['offset','limit'])&&integer(fields.offset,0,4096)&&integer(fields.limit,1,100);
+  // Availability-only recheck: a drive or share mounted after startup becomes usable.
+  if(action==='revalidate')return exact(fields,[]);
+  // account narrows the page to one music account: '' (all), 'local' or 'nas'.
+  if(action==='page')return exact(fields,['offset','limit'])&&integer(fields.offset,0,4096)&&integer(fields.limit,1,100)||
+    exact(fields,['offset','limit','account'])&&['local','nas'].includes(fields.account)&&
+      integer(fields.offset,0,4096)&&integer(fields.limit,1,100);
   if(action==='visibility')return exact(fields,['visible'])&&typeof fields.visible==='boolean';
   return ['play','enqueue','insertNext','remove'].includes(action)&&exact(fields,['id'])&&id(fields.id);
 }
 export function validMusicLibraryMessage(message) {
-  return exact(message,['version','type','revision','loaded','error','total','offset','limit','tracks']) &&
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
+  // The page reports which account it belongs to so the page can cache one
+  // account without guessing from an earlier request.
+  const scoped = Object.hasOwn(message, 'account');
+  if (scoped && !['', 'local', 'nas'].includes(message.account)) return false;
+  const keys = ['version','type','revision','loaded','error','total','offset','limit','tracks'].concat(scoped ? ['account'] : []);
+  return exact(message,keys) &&
     message.version===1&&message.type==='music-library-state'&&integer(message.revision,0,Number.MAX_SAFE_INTEGER)&&
     typeof message.loaded==='boolean'&&text(message.error,128)&&integer(message.total,0,4096)&&
     integer(message.offset,0,4096)&&integer(message.limit,1,100)&&Array.isArray(message.tracks)&&
@@ -28,28 +39,48 @@ export function validMusicLibraryMessage(message) {
       Number.isFinite(track.duration)&&track.duration>=0&&track.duration<=1e9&&
       typeof track.available==='boolean'&&text(track.error,128));
 }
-export function createMusicLibrary({send,onChange,onError}={}) {
-  let state={tracks:[],total:0,offset:0,limit:100,loaded:false,error:'',pending:false};
+export function validMusicImportMessage(message) {
+  return exact(message,['version','type','revision','added','updated','unchanged','skipped','reason','error']) &&
+    message.version===1&&message.type==='music-library-import'&&
+    integer(message.revision,0,Number.MAX_SAFE_INTEGER)&&integer(message.added,0,4096)&&
+    integer(message.updated,0,4096)&&integer(message.unchanged,0,4096)&&integer(message.skipped,0,4096)&&
+    text(message.reason,64)&&text(message.error,128);
+}
+export function createMusicLibrary({send,onChange,onError,onImport}={}) {
+  // account: the source this page belongs to ('' all, 'local' imports, 'nas' a
+  // network account). Replies carry it back so one account's page is never
+  // mistaken for another's.
+  let state={tracks:[],total:0,offset:0,limit:100,loaded:false,error:'',pending:false,account:''};
   let revision=-1,visible=false,disposed=false;
   const emit=()=>onChange?.({...state,tracks:[...state.tracks]});
   function post(action,fields={}) {
     if(disposed||!validMusicLibraryCommand(action,fields))return false;
-    if(action!=='visibility'){state={...state,pending:true,error:''};emit();}
+    // A background recheck must not blank the list with a loading state.
+    if(action!=='visibility'&&action!=='revalidate'){state={...state,pending:true,error:''};emit();}
     try {if(send?.(action,fields)===true)return true;}catch{}
     state={...state,pending:false,error:'unavailable'};emit();onError?.(state.error);return false;
   }
   return {
     get state(){return {...state,tracks:[...state.tracks]};},
     load:()=>post('snapshot'),
-    page:offset=>post('page',{offset,limit:100}),
+    // Ask the host to re-inspect local files; replies as a normal page state.
+    revalidate:()=>post('revalidate'),
+    page:(offset,account='')=>{
+      state={...state,account};
+      const sent=post('page',account?{offset,limit:100,account}:{offset,limit:100});
+      if(!sent)emit();
+      return sent;
+    },
     play:id=>post('play',{id}),
     enqueue:(id,next=false)=>post(next?'insertNext':'enqueue',{id}),
     remove:id=>post('remove',{id}),
     setVisible(value) {
       if(disposed||visible===(value===true))return;
       visible=value===true;
+      // Leaving the covers in place: the host keeps the artwork leases alive while
+      // the page is merely hidden, and rebuilding them is what made them flash.
       post('visibility',{visible});
-      if(!visible){state={...state,pending:false,tracks:state.tracks.map(track=>({...track,artwork:''}))};emit();}
+      if(!visible){state={...state,pending:false};emit();}
     },
     releasePageData() {
       if(disposed)return;
@@ -59,10 +90,17 @@ export function createMusicLibrary({send,onChange,onError}={}) {
       emit();
     },
     receive(message) {
-      if(disposed||!validMusicLibraryMessage(message)||message.revision<=revision)return false;
+      if(disposed)return false;
+      if(validMusicImportMessage(message)) {
+        onImport?.({added:message.added,updated:message.updated,unchanged:message.unchanged,
+          skipped:message.skipped,reason:message.reason,error:message.error});
+        return true;
+      }
+      if(!validMusicLibraryMessage(message)||message.revision<=revision)return false;
       revision=message.revision;
       const {tracks,total,offset,limit,loaded,error}=message;
-      state={tracks,total,offset,limit,loaded,error,pending:false};emit();
+      state={tracks,total,offset,limit,loaded,error,pending:false,
+        account:Object.hasOwn(message,'account')?message.account:state.account};emit();
       if(error)onError?.(error);
       return true;
     },

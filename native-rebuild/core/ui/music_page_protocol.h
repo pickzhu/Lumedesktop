@@ -4,6 +4,7 @@
 #include "core/music/music_lyrics.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,6 +59,9 @@ struct MusicPageState {
     bool accountSignedIn = false;
     std::string error;
     std::optional<music::AudioQualityState> audio;
+    // The page can only render an http(s) URL, so the shell turns an artwork
+    // token (a cover kept by the host) into a short-lived loopback URL here.
+    std::function<std::string(const music::Track&)> artwork;
 };
 
 struct MusicLyricsMessage {

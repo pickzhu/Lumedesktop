@@ -23,4 +23,9 @@ struct MusicMetadata {
 // is between files, not a hard deadline for an individual installed handler.
 MusicMetadata ReadMusicMetadata(const std::wstring& path) noexcept;
 
+// Folder-import companion: reads a cover image stored beside the song
+// (same name .jpg/.png, or cover/folder/album/front/artwork) so that albums
+// without embedded art still show a cover. Bounded to one local file.
+std::string ReadSidecarArtwork(const std::wstring& songPath) noexcept;
+
 }  // namespace lume::music

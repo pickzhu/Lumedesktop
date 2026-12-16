@@ -15,13 +15,14 @@ const message=(fields={})=>{
 };
 test('temporarily hidden radial menu and notes stay out of catalogs and search',()=>{
   assert.equal(modules.find(item=>item.id==='radial').hidden,true);
-  assert.equal(widgets.find(item=>item.id==='notes').hidden,true);
+  // 便签在本地分支中已恢复为可见组件（Lume 1.1.6 本地改动），因此仅轮盘菜单仍需隐藏。
+  assert.equal(widgets.find(item=>item.id==='notes').hidden,undefined);
   const state=initialState();
   const desktop=catalog(state,false),widgetCatalog=catalog(state,true);
   assert.doesNotMatch(desktop,/轮盘菜单|Radial menu/);
-  assert.doesNotMatch(widgetCatalog,/便签|Notes/);
+  assert.match(widgetCatalog,/便签/);
   assert.doesNotMatch(search({...state,query:'轮盘菜单'}),/data-open="radial"/);
-  assert.doesNotMatch(search({...state,query:'便签'}),/data-open="notes"/);
+  assert.match(search({...state,query:'便签'}),/data-open="notes"/);
 });
 test('organizer bridge and state use a strict native contract',()=>{
   const sent=[];const bridge=createBridge({postMessage:value=>sent.push(value)});

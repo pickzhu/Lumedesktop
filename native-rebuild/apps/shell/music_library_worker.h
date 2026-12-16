@@ -16,6 +16,8 @@ struct MusicLibraryWorkerOptions {
     std::filesystem::path root;
     // Notification only; post to the UI thread, never call Drain/Shutdown here.
     std::function<void()> wake;
+    // Sources served by a network account; never inspected on disk.
+    std::function<bool(std::string_view)> managedSource = {};
 };
 
 enum class MusicLibraryPlaybackAction { None, Restore, Play, Enqueue, InsertNext };
@@ -48,8 +50,16 @@ public:
     // The caller must publish its failure ACK when a request is rejected.
     bool Restore();
     bool Import(std::vector<std::wstring> paths);
+    // Re-scans remembered import folders; silent when nothing changed.
+    bool Sync();
+    // Re-inspects local entries so a drive/share mounted after startup becomes
+    // playable again. No import, no index write; the page is republished.
+    bool Revalidate();
+    // Commits a catalog resolved by a network account (no disk scan).
+    bool Remote(std::vector<MusicLibraryRemoteTrack> tracks, bool prune = false);
     bool Remove(std::string id);
-    bool Page(std::size_t offset = 0, std::size_t limit = 100);
+    // account: "" (all), "local" (imported files) or "nas" (network account catalog).
+    bool Page(std::size_t offset = 0, std::size_t limit = 100, std::string account = {});
     // Play returns a library window of at most kMaxMusicTracks containing id.
     // Enqueue/InsertNext return only the requested track.
     bool Play(std::string id,

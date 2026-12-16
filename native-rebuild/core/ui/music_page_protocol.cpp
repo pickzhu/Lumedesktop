@@ -54,23 +54,26 @@ std::string Repeat(music::RepeatMode value) {
     return "none";
 }
 
-Json Track(const music::Track& value) {
+Json Track(const music::Track& value, const std::function<std::string(const music::Track&)>& artwork = {}) {
     auto result = Json{
         {"id", value.id}, {"title", value.title}, {"artist", value.artist},
-        {"album", value.album}, {"artwork", value.artwork},
+        {"album", value.album}, {"artwork", artwork ? artwork(value) : value.artwork},
         {"duration", value.duration}, {"vipRequired", value.vipRequired},
     };
     if (!value.membershipBadge.empty()) result["membershipBadge"] = value.membershipBadge;
+    // The page splits queues by account; a source URL must not leak into the
+    // projection, so a NAS track is flagged instead of described.
+    if (value.source.rfind("synology://", 0) == 0) result["nas"] = true;
     return result;
 }
 
-Json Snapshot(const music::MusicSnapshot& value) {
+Json Snapshot(const music::MusicSnapshot& value, const std::function<std::string(const music::Track&)>& artwork = {}) {
     Json queue = Json::array();
-    for (const auto& track : value.queue) queue.push_back(Track(track));
+    for (const auto& track : value.queue) queue.push_back(Track(track, artwork));
     return Json{
         {"status", Status(value.status)},
         {"queue", std::move(queue)},
-        {"current", value.current ? Track(*value.current) : Json(nullptr)},
+        {"current", value.current ? Track(*value.current, artwork) : Json(nullptr)},
         {"currentIndex", value.currentIndex},
         {"timeline", {{"position", value.position},
             {"duration", value.current ? value.current->duration : 0.0}}},
@@ -248,7 +251,7 @@ std::optional<MusicPageCommand> ParseMusicPageJson(std::wstring_view input) noex
 }
 
 std::wstring EncodeMusicPageState(const MusicPageState& state) {
-    auto json = Snapshot(state.snapshot);
+    auto json = Snapshot(state.snapshot, state.artwork);
     json["version"] = 1;
     json["type"] = "music-state";
     json["pageOpen"] = state.pageOpen;

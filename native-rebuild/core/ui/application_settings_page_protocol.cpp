@@ -43,6 +43,7 @@ std::optional<ApplicationSettingsPageCommand> ParseApplicationSettingsPageJson(s
         else if (action == "removeGame") { command.action=ApplicationSettingsAction::RemoveGame; hasValue=true; }
         else if (action == "autostart") { command.action = ApplicationSettingsAction::Autostart; hasValue = true; }
         else if (action == "updateReminders") { command.action = ApplicationSettingsAction::UpdateReminders; hasValue = true; }
+        else if (action == "logLevel") { command.action = ApplicationSettingsAction::LogLevel; hasValue = true; }
         else if (action == "interfaceScale") { command.action = ApplicationSettingsAction::InterfaceScale; hasValue = true; }
         else if (action == "previewInterfaceScale") { command.action = ApplicationSettingsAction::PreviewInterfaceScale; hasValue = true; }
         else return {};
@@ -57,6 +58,11 @@ std::optional<ApplicationSettingsPageCommand> ParseApplicationSettingsPageJson(s
                 if (!value.is_string()) return {};
                 command.uiTheme = value.get<std::string>();
                 if (command.uiTheme != "dark-violet" && command.uiTheme != "light-blue") return {};
+            } else if (command.action == ApplicationSettingsAction::LogLevel) {
+                if (!value.is_string()) return {};
+                command.logLevel = value.get<std::string>();
+                if (command.logLevel != "off" && command.logLevel != "error" && command.logLevel != "warn" &&
+                    command.logLevel != "info" && command.logLevel != "debug") return {};
             } else if (command.action == ApplicationSettingsAction::RemoveGame) {
                 if (!value.is_number_unsigned() || value>=16) return {};
                 command.gameIndex=value.get<unsigned>();

@@ -16,6 +16,8 @@ const locationLabel = ([, name, region]) => region ? name + ' · ' + region : na
 const localizedCities = city => {
   const choices = cityOptions.map(([id,zh,en])=>[id,t(zh,en)]);
   if (isGeoWeatherCity(city)) choices.push([city,cityLabels.get(city) || t('已选城市','Selected city')]);
+  // A hand-picked address saved by an older build keeps its label until replaced.
+  if (city==='custom') choices.push([city,t('自定义地址','Custom address')]);
   return choices;
 };
 const locationOptions = new WeakMap();
@@ -288,3 +290,4 @@ export function syncWeatherControls(root,state) {
     status.classList.toggle('error',state.weatherStatus==='error');
   }
 }
+

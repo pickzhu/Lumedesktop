@@ -36,7 +36,7 @@ export function rememberedHomeSlide(state){
   const index=wallpaperHomeItems(state).findIndex(item=>item.id===id);
   return index>=0?index:0;
 }
-export function toolbar(active, query = "", kind = "video") {
+export function toolbar(active, query = "", kind = "video", extra = "") {
   const views = [
     "home",
     "wallpaperLocal",
@@ -49,7 +49,7 @@ export function toolbar(active, query = "", kind = "video") {
   const kindValue=kindOptions.some(([value])=>value===kind) ? kind : kindOptions[0][0];
   const filter=wallpaperView ? wallpaperSelect("wallpaper-kind",kindValue,kindOptions,t("壁纸类型","Wallpaper type")) : "";
   const labels=[t("首页","Home"),t("我的壁纸","My wallpapers"),t("官方壁纸","Official wallpapers"),t("桌面美化","Desktop styles")];
-  return `<div class="ModuleToolbar"><div class="toolbar-side left">${filter}</div><nav class="HomeModuleTabs" aria-label="${t("模块导航","Module navigation")}"><span class="HomeModuleHighlight" style="transform:translateX(${views.indexOf(active) * 100}%)"></span>${views.map((view, i) => `<button class="module-tab${view === active ? " active" : ""}" data-view="${view}" ${view === active ? 'aria-current="page"' : ""}>${labels[i]}</button>`).join("")}</nav><div class="toolbar-side right">${searchBox(query)}</div></div>`;
+  return `<div class="ModuleToolbar"><div class="toolbar-side left">${filter}</div><nav class="HomeModuleTabs" aria-label="${t("模块导航","Module navigation")}"><span class="HomeModuleHighlight" style="transform:translateX(${views.indexOf(active) * 100}%)"></span>${views.map((view, i) => `<button class="module-tab${view === active ? " active" : ""}" data-view="${view}" ${view === active ? 'aria-current="page"' : ""}>${labels[i]}</button>`).join("")}</nav><div class="toolbar-side right">${extra}${searchBox(query)}</div></div>`;
 }
 export function searchBox(query = "") {
   const label=t("搜索壁纸、桌面美化、模块","Search wallpapers, desktop styles, and mods");
@@ -257,7 +257,32 @@ function wallpaperLibraryFooter(state,collection) {
 export function library(state) {
   const collection=wallpaperCollection(state);
   const dropZone=collection.source==="local" ? ' data-wallpaper-drop-zone="local"' : "";
-  return `<div class="ExperienceRoot wallpaper-library" data-wallpaper-library>${toolbar(state.view,collection.query,collection.kind)}<div class="MarketShell"><section class="WallpaperLibraryLayout"${dropZone}><div class="wallpaper-grid" role="region" aria-label="${collection.source==="official"?t("官方壁纸","Official wallpapers"):t("我的壁纸","My wallpapers")}">${wallpaperGrid(state,collection)}</div><div class="wallpaper-library-footer">${wallpaperLibraryFooter(state,collection)}</div></section></div></div>`;
+  const weather=weatherFollowToggle(state);
+  return `<div class="ExperienceRoot wallpaper-library" data-wallpaper-library>${toolbar(state.view,collection.query,collection.kind,weather)}<div class="MarketShell"><section class="WallpaperLibraryLayout"${dropZone}><div class="wallpaper-grid" role="region" aria-label="${collection.source==="official"?t("官方壁纸","Official wallpapers"):t("我的壁纸","My wallpapers")}">${wallpaperGrid(state,collection)}</div><div class="wallpaper-library-footer">${wallpaperLibraryFooter(state,collection)}</div></section></div></div>`;
+}
+function weatherFollowDescription(on) {
+  return on
+    ?t("跟随天气已开启：按当前天气和昼夜自动切换壁纸，点击关闭","Weather following is on: wallpapers change with the weather and time of day. Click to turn off")
+    :t("跟随天气已关闭：点击开启，按当前天气和昼夜自动切换壁纸","Weather following is off. Click to switch wallpapers with the weather and time of day");
+}
+function weatherFollowToggle(state) {
+  const on=!!state.wallpaper.weatherFollow;
+  const label=t("跟随天气","Follow weather");
+  const description=weatherFollowDescription(on);
+  return `<button class="wallpaper-weather-toggle${on?" is-active":""}" type="button" data-wallpaper-action="weatherFollow" aria-pressed="${on}" aria-label="${description}" title="${description}"${disabled(state.wallpaperStatus==="loading")}><span class="wallpaper-weather-toggle__dot" aria-hidden="true"></span><span class="wallpaper-weather-toggle__label">${label}</span><span class="wallpaper-weather-toggle__switch" aria-hidden="true"><span class="wallpaper-weather-toggle__knob"></span></span></button>`;
+}
+// The library view updates in place instead of re-rendering, so the toolbar
+// toggle has to be refreshed by hand when the host state changes.
+export function syncWeatherFollowToggle(root,state) {
+  const button=root.querySelector(".wallpaper-weather-toggle");
+  if (!button) return;
+  const on=!!state.wallpaper.weatherFollow;
+  const description=weatherFollowDescription(on);
+  button.classList.toggle("is-active",on);
+  button.setAttribute("aria-pressed",String(on));
+  button.setAttribute("aria-label",description);
+  button.title=description;
+  button.disabled=state.wallpaperStatus==="loading";
 }
 export function search(state) {
   const local=state.wallpaper.library.map(item=>({...item,source:"local"}));
@@ -403,6 +428,7 @@ export function syncWallpaperControls(root,state,previewPlaying=false) {
     }
     updateWallpaperPreviewButton(root,previewPlaying);
   } else if (list) {
+    syncWeatherFollowToggle(list,state);
     const collection=wallpaperCollection(state);
     const signature=wallpaperGrid(state,collection);
     const cachedSignature=wallpaperRenderCache.get(list);

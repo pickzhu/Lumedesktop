@@ -201,6 +201,7 @@ struct DynamicIslandSession::Impl {
         tools->onChanged=[this]{ToolsChanged();};
         LoadHistory();
         LoadRemoteMessageState();
+        LoadReminderState();
         SyncHistory();
         window.SetToolsData(tools);
         window.SetTodoSource(options.todos);
@@ -267,6 +268,36 @@ struct DynamicIslandSession::Impl {
         if(path.empty()||id.empty()||id.size()>96)return;
         const auto bytes=nlohmann::json{{"version",1},{"id",id}}.dump();
         if(files.Write(path,bytes))lastRemoteMessageId=std::string(id);
+    }
+    std::string ReminderStatePath() const {
+        const auto& path = options.preferencesPath;
+        if (path.empty()) return {};
+        const auto suffix = path.rfind(".json");
+        return suffix != std::string::npos && suffix + 5 == path.size()
+            ? path.substr(0, suffix) + "-reminder-state.json" : path + ".reminder-state.json";
+    }
+    // The bedtime reminder must survive a restart: the scheduler only keeps the
+    // last night in memory, so being reopened inside the grace window used to
+    // remind again the same evening.
+    void LoadReminderState() {
+        const auto path = ReminderStatePath();
+        std::string bytes;
+        if (path.empty() || !files.ReadBounded(path, 64 * 1024, bytes)) return;
+        const auto document = nlohmann::json::parse(bytes, nullptr, false);
+        if (!document.is_object() || document.value("version", nlohmann::json{}) != 1) return;
+        const auto day = document.find("sleepBedDay");
+        if (day == document.end() || !day->is_number_integer()) return;
+        reminderScheduler.RestoreSleepBedDay(day->get<std::int64_t>());
+    }
+    void SaveReminderState() {
+        const auto path = ReminderStatePath();
+        if (path.empty()) return;
+        const auto day = reminderScheduler.SleepBedDay();
+        if (!day) return;
+        const auto bytes = nlohmann::json{{"version", 1}, {"sleepBedDay", *day}}.dump();
+        const auto temporary = path + ".tmp";
+        if (files.Write(temporary, bytes) && files.Rename(temporary, path)) return;
+        files.Remove(temporary);
     }
     void LoadHistory() {
         const auto path = HistoryPath();
@@ -905,6 +936,7 @@ struct DynamicIslandSession::Impl {
             (lastReceiverState.wechat=="listening"&&receiverState.wechat!="listening"))ClearNotifications();
         lastReceiverState=receiverState;
         for(auto& reminder:reminderScheduler.Tick(p,tick)){
+            const bool bedtime=reminder.kind==IslandReminderKind::Sleep;
             constexpr const char* reminderIcons[]={"water","stand","sleep","severe","rain","temperature","off-work"};
             IslandNotification notice{std::move(reminder.id),std::move(reminder.title),std::move(reminder.body),{},reminderIcons[static_cast<std::size_t>(reminder.kind)]};
             if(reminder.kind==IslandReminderKind::OffWork&&reminder.style=="squidward"){
@@ -917,6 +949,7 @@ struct DynamicIslandSession::Impl {
                 notice.voiceCaption=[voice,language=english]{return voice->Caption(language);};
             }
             QueueNotification(std::move(notice));
+            if(bedtime)SaveReminderState();
         }
         for(auto& message:remoteMessageReceiver.Drain()){
             if(message.id!=lastRemoteMessageId)pendingRemoteMessage=std::move(message);

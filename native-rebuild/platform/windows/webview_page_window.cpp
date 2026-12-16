@@ -43,6 +43,7 @@ constexpr UINT kWallpaperDropMessage = WM_APP + 25;
 constexpr UINT kApplicationCommandMessage = WM_APP + 26;
 constexpr UINT kLifecycleCleanupMessage = WM_APP + 27;
 constexpr UINT kMusicDropMessage = WM_APP + 28;
+constexpr UINT kMusicPickMessage = WM_APP + 29;
 constexpr UINT_PTR kStartupTimeout = 1;
 constexpr UINT_PTR kCleanupTimeout = 2;
 constexpr UINT_PTR kIntegrityPoll = 3;
@@ -220,6 +221,7 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
     std::deque<std::wstring> applicationCommands;
     bool wallpaperDropZoneLocal = false;
     bool musicDropZoneLocal = false;
+    bool musicPickerOpen = false;
     ComPtr<ICoreWebView2Environment> environment;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
@@ -439,6 +441,57 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
         wallpaperDropZoneLocal = command == ui::PageCommand::WallpaperDropZoneLocal;
         musicDropZoneLocal = command == ui::PageCommand::MusicDropZone;
     }
+    // Runs on the UI thread from kMusicPickMessage, never inside a WebView2
+    // callback. A folder is scanned by the library worker; files keep the
+    // existing multi-select behaviour.
+    bool PickMusicPaths(bool folder, std::vector<std::wstring>& paths) {
+        if (closing || !musicDropHandler || !IsWindowVisible(hwnd)) return false;
+        // The window thread is normally already STA for WebView2; only balance
+        // the count when this call initialized COM itself.
+        const auto initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const bool ownsCom = SUCCEEDED(initialized);
+        struct Balance { bool owned; ~Balance() { if (owned) CoUninitialize(); } } balance{ownsCom};
+        ComPtr<IFileOpenDialog> dialog;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                IID_PPV_ARGS(dialog.Put())))) return false;
+        DWORD options = 0;
+        if (FAILED(dialog->GetOptions(&options))) return false;
+        options |= FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
+        if (folder) options |= FOS_PICKFOLDERS;
+        else options |= FOS_ALLOWMULTISELECT;
+        if (FAILED(dialog->SetOptions(options))) return false;
+        dialog->SetTitle(folder ? L"选择音乐文件夹" : L"选择音乐文件");
+        if (!folder) {
+            const COMDLG_FILTERSPEC filters[] = {
+                {L"音频文件", L"*.mp3;*.wav;*.flac;*.m4a;*.aac;*.ogg;*.wma"},
+                {L"所有文件", L"*.*"}};
+            if (FAILED(dialog->SetFileTypes(static_cast<UINT>(std::size(filters)), filters)) ||
+                FAILED(dialog->SetFileTypeIndex(1))) return false;
+        }
+        musicPickerOpen = true;
+        const auto shown = dialog->Show(hwnd);
+        musicPickerOpen = false;
+        if (FAILED(shown)) return false;
+        ComPtr<IShellItemArray> items;
+        if (FAILED(dialog->GetResults(items.Put())) || !items) return false;
+        DWORD count = 0;
+        if (FAILED(items->GetCount(&count)) || !count || count > kMaxDroppedFiles) return false;
+        for (DWORD index = 0; index < count; ++index) {
+            ComPtr<IShellItem> item;
+            if (FAILED(items->GetItemAt(index, item.Put())) || !item) return false;
+            PWSTR value = nullptr;
+            const auto named = item->GetDisplayName(SIGDN_FILESYSPATH, &value);
+            const auto length = SUCCEEDED(named) && value ? wcsnlen(value, 32768) : 0;
+            if (FAILED(named) || !value || !length || length > 32767) {
+                CoTaskMemFree(value);
+                return false;
+            }
+            paths.emplace_back(value, length);
+            CoTaskMemFree(value);
+            if (!std::filesystem::path(paths.back()).is_absolute()) return false;
+        }
+        return !paths.empty();
+    }
     void QueueDrop(ICoreWebView2WebMessageReceivedEventArgs* args, bool music) {
         const bool enabled = music ? musicDropZoneLocal : wallpaperDropZoneLocal;
         const bool available = music ? static_cast<bool>(musicDropHandler) : static_cast<bool>(wallpaperDropHandler);
@@ -482,6 +535,8 @@ struct WebViewPageWindow::State : std::enable_shared_from_this<State> {
         case C::WallpaperDropZoneNone: SetDropZone(command); return;
         case C::WallpaperDropFiles: return;
         case C::MusicDropFiles: return;
+        case C::MusicImportFolder: PostMessageW(hwnd,kMusicPickMessage,1,0); return;
+        case C::MusicImportFiles: PostMessageW(hwnd,kMusicPickMessage,0,0); return;
         case C::Ready:
             if(ready)return;
             ready = true; lifecycle.OnReady(); KillTimer(hwnd, kStartupTimeout); InvalidateRect(hwnd,nullptr,TRUE); NotifyWindow(); break;
@@ -786,6 +841,15 @@ LRESULT CALLBACK WebViewPageWindow::WindowProc(HWND hwnd, UINT message, WPARAM w
         auto paths=std::move(state->musicDrops.front());state->musicDrops.pop_front();
         const auto callback=state->musicDropHandler;
         if (callback) callback(std::move(paths));
+        return 0;
+    }
+    case kMusicPickMessage: {
+        if (state->closing || state->musicPickerOpen || !state->musicDropHandler) return 0;
+        std::vector<std::wstring> paths;
+        if (state->PickMusicPaths(wparam != 0, paths)) {
+            const auto callback = state->musicDropHandler;
+            if (callback) callback(std::move(paths));
+        }
         return 0;
     }
     case kApplicationCommandMessage: {

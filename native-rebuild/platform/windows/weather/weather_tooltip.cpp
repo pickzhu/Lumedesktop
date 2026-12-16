@@ -23,7 +23,8 @@ WeatherTipText WeatherTips(const WeatherReading& reading,const weather::LocalTim
     tips[0]+=L"\n"+time(data.validAt)+(data.source==weather::Source::Qweather?L" 观测":L" 预报");
     if(data.source==weather::Source::MetNorway)tips[0]+=L"\n数据发布 "+time(data.sourceUpdatedAt);
     tips[0]+=L"\n获取 "+time(data.updatedAt)+L"\n"+WeatherText(data.timezone);
-    tips[0]+=data.source==weather::Source::Qweather?L"\n和风天气公开页面":L"\n挪威气象局 · CC BY 4.0";
+    tips[0]+=data.source==weather::Source::Qweather?L"\n和风天气公开页面":
+        data.source==weather::Source::OpenMeteo?L"\nOpen-Meteo · CC BY 4.0":L"\n挪威气象局 · CC BY 4.0";
     for(std::size_t i=0;i<std::min<std::size_t>(6,data.hourly.size());++i){
         auto timeText=data.hourly[i].time;
         if(timeText.size()>10)timeText[10]=' ';

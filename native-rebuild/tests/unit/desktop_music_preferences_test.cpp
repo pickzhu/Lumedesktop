@@ -18,9 +18,10 @@ Json SonnetDefaults() {
 }
 Json AppliedPreferences() {
     auto value = LegacyPreferences();
-    value["version"] = 4;
+    value["version"] = 5;
     value["subtitleContentMode"] = "both";
     value["effectMode"] = "star-river";
+    value["followDesktopWallpaper"] = false;
     value["sonnetColors"] = Json{{"lyricsFontColor", "#abcdef"}, {"karaokeFillColor", "#123abc"},
         {"glowColor", "#456def"}};
     return value;
@@ -45,13 +46,15 @@ struct Probe {
         const auto& preferences = json.at("preferences");
         if (request == 0 && !migrated) {
             auto expected = LegacyPreferences();
-            expected["version"] = 4; expected["sonnetColors"] = SonnetDefaults(); expected["effectMode"] = "none"; expected["subtitleContentMode"] = "translation";
+            expected["version"] = 5; expected["sonnetColors"] = SonnetDefaults(); expected["effectMode"] = "none";
+            expected["subtitleContentMode"] = "translation"; expected["followDesktopWallpaper"] = false;
             Check(json.value("status", "") == "ready" && json.value("revision", 0) == 4 && preferences == expected,
                   "native bridge starts with migrated v1 settings, no effect and original Sonnet defaults");
             migrated = true;
         } else if (request >= 100 && request <= 108) {
             auto expected = LegacyPreferences();
-            expected["version"] = 4; expected["sonnetColors"] = SonnetDefaults(); expected["effectMode"] = "none"; expected["subtitleContentMode"] = "translation";
+            expected["version"] = 5; expected["sonnetColors"] = SonnetDefaults(); expected["effectMode"] = "none";
+            expected["subtitleContentMode"] = "translation"; expected["followDesktopWallpaper"] = false;
             Check(request == 100 + static_cast<int>(barriers) && json.value("status", "") == "error" &&
                   json.value("error", "") == "conflict" && json.value("revision", 0) == 4 &&
                   preferences == expected, "ordered stale-revision barriers preserve the migrated preferences between invalid commands");
@@ -79,7 +82,8 @@ struct Probe {
                   preferences == expected, "native bridge effect-only change preserves renderer and every color");
             effectChanged = true;
         } else if (request == 43) {
-            const auto expected = Json{{"version", 4}, {"mode", "partita"}, {"fontFamily", ""}, {"effectMode", "none"}, {"subtitleContentMode", "translation"},
+            const auto expected = Json{{"version", 5}, {"mode", "partita"}, {"fontFamily", ""}, {"effectMode", "none"}, {"subtitleContentMode", "translation"},
+                {"followDesktopWallpaper", false},
                 {"animationIntensity", "normal"}, {"lyricsFontColor", "#ffffff"},
                 {"lyricsKaraokeFillColor", "#ffffff"}, {"sonnetColors", SonnetDefaults()}};
             Check(effectChanged && json.value("status", "") == "ready" && json.value("revision", 0) == 9 &&
@@ -128,7 +132,8 @@ int main() {
         (() => {
             const webview = window.chrome.webview;
             const preferences = {
-                version:4, mode:'gallery', fontFamily:'Arial', animationIntensity:'calm', effectMode:'star-river', subtitleContentMode:'both',
+                version:5, mode:'gallery', fontFamily:'Arial', animationIntensity:'calm', effectMode:'star-river', subtitleContentMode:'both',
+                followDesktopWallpaper:false,
                 lyricsFontColor:'#FF2200', lyricsKaraokeFillColor:'#00AAFF',
                 sonnetColors:{lyricsFontColor:'#ABCDEF',karaokeFillColor:'#123ABC',glowColor:'#456DEF'}};
             const post = (action, request, revision, value) => webview.postMessage({
@@ -162,13 +167,13 @@ int main() {
                     webview.removeEventListener('message', receive);
                 }
             };
-            const {effectMode, ...withoutEffect} = preferences;
+            const {effectMode, followDesktopWallpaper, ...withoutEffect} = preferences;
             const {subtitleContentMode, ...v2} = withoutEffect;
             const {sonnetColors, ...v1} = v2;
             const invalid = [
                 [30, {...preferences,effectMode:'rain'}], [31, withoutEffect],
                 [32, {...preferences,version:2}], [33, {...v1,version:1,effectMode:'none'}],
-                [34, {...preferences,effectMode:null}], [35, {...preferences,version:5}],
+                [34, {...preferences,effectMode:null}], [35, {...preferences,version:6}],
                 [39, {...preferences,sonnetColors:{...preferences.sonnetColors,unknown:'#ffffff'}}],
                 [40, {...preferences,sonnetColors:{...preferences.sonnetColors,glowColor:'invalid'}}],
             ];

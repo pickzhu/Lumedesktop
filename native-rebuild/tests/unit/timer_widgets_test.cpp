@@ -81,6 +81,12 @@ void CountdownRules(){
         reading.toMilestone>0&&reading.toMilestone<=100&&reading.milestone==-reading.days+reading.toMilestone,
         "counting up takes the date as it is and shows the way to the next hundred days");
     Expect(ParsePreset("dragonBoat")==Preset::DragonBoat&&!ParsePreset("easter")&&PresetName(Preset::Christmas)=="christmas","preset names");
+    Event lunar;lunar.preset=Preset::Custom;lunar.title=u8"中秋";lunar.lunar=true;lunar.lunarMonth=8;lunar.lunarDay=15;
+    const auto lunarReading=Read(lunar,Date{2026,11,30});
+    Expect(lunarReading.set&&lume::calendar::LookupLunar(lunarReading.target).lunarDate==u8"八月十五"&&lunarReading.days>0,
+        "a custom lunar day counts to its next lunar occurrence");
+    lunar.lunarMonth=1;lunar.lunarDay=1;
+    Expect(Read(lunar,Date{2027,1,1}).target==Date{2027,2,6},"the first day of the first lunar month is the Spring Festival");
 }
 }
 int main(){
@@ -93,6 +99,8 @@ int main(){
         lume::ui::ParsePageCommand(L"v1|countdown|preset|christmas")==PageCommand::CountdownPresetLast&&
         lume::ui::ParsePageCommand(L"v1|countdown|style|3")==PageCommand::CountdownStyleLast&&
         lume::ui::ParsePageCommand(L"v1|countdown|date|20489")==Plus(PageCommand::CountdownDateFirst,20489)&&
+        lume::ui::ParsePageCommand(L"v1|countdown|lunarDate|815")==Plus(PageCommand::CountdownLunarDateFirst,714)&&
+        lume::ui::ParsePageCommand(L"v1|countdown|lunar|true")==PageCommand::CountdownLunarOn&&
         lume::ui::ParsePageCommand(L"v1|countdown|mode|up")==PageCommand::CountdownCountUpOn,"the page's commands for both widgets");
     Expect(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"COM");
     const auto instance=GetModuleHandleW(nullptr);

@@ -39,6 +39,9 @@ struct MusicContentPorts {
     std::function<void(std::uint64_t)> loadHome;
     std::function<void(std::uint64_t, std::string)> loadLyrics;
     std::function<void()> cancel;
+    // The page renders http(s) only, while imported covers stay host-side as a
+    // "music-artwork:" token: the shell hands out a bounded loopback URL.
+    std::function<std::string(const music::Track&)> artworkUrl;
 };
 
 struct MusicSessionOptions {
@@ -67,6 +70,10 @@ struct MusicSessionOptions {
     std::function<music::ResolvedAudioSource(const music::Track&, std::string_view quality,
         const std::function<bool()>&)> resolveAudioSource;
     std::function<bool(std::string_view)> issuedSource;
+    // Imported tracks whose source is an account reference rather than a path or URL
+    // ("scheme://..."): return a locally playable path, or empty to fail the load.
+    // Runs on the playback worker; must honor cancellation.
+    std::function<std::string(const music::Track&, const std::function<bool()>&)> resolveLocalSource;
 };
 
 class MusicSession final {

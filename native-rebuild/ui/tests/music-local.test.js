@@ -6,7 +6,7 @@ import {mountMusicDrop} from "../music-drop.js";
 
 test("music page exposes a local import control and isolated drop zone", () => {
   const html = musicPage(initialMusicState());
-  assert.match(html, /data-music-action="import-local"/);
+  assert.match(html, /data-music-action="import-(folder|files)"/);
   assert.match(html, /data-music-file-input/);
   assert.match(html, /data-music-drop-zone="local"/);
   assert.match(html, /accept="audio\//);

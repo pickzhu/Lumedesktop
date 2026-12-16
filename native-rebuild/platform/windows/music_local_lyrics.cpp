@@ -28,11 +28,35 @@ bool SameResolvedPath(HANDLE file, const std::filesystem::path& expected) {
     return CompareStringOrdinal(resolved.c_str(), -1, expected.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
+bool NetworkSource(const std::filesystem::path& source) {
+    const auto root = source.root_path().wstring();
+    return source.wstring().rfind(L"\\\\", 0) == 0 ||
+        (root.size() == 3 && root[1] == L':' && GetDriveTypeW(root.c_str()) == DRIVE_REMOTE);
+}
+
+// Mapped network volumes canonicalize to \\server\share\..., so an exact path compare
+// cannot succeed there; the leaf name is the strongest check a redirector supports.
+bool SamePath(HANDLE file, const std::filesystem::path& expected) {
+    if (SameResolvedPath(file, expected)) return true;
+    if (!NetworkSource(expected)) return false;
+    std::wstring resolved(32768, L'\0');
+    const auto length = GetFinalPathNameByHandleW(file, resolved.data(),
+        static_cast<DWORD>(resolved.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (!length || length >= resolved.size()) return false;
+    resolved.resize(length);
+    if (resolved.rfind(L"\\\\?\\UNC\\", 0) == 0) resolved.replace(0, 8, L"\\\\");
+    else if (resolved.rfind(L"\\\\?\\", 0) == 0) resolved.erase(0, 4);
+    const auto actual = std::filesystem::path(resolved).filename().wstring();
+    const auto wanted = expected.filename().wstring();
+    return !actual.empty() &&
+        CompareStringOrdinal(actual.c_str(), -1, wanted.c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+
 bool PlainDiskFile(HANDLE file, const std::filesystem::path& expected) {
     BY_HANDLE_FILE_INFORMATION info{};
     return file != INVALID_HANDLE_VALUE && GetFileInformationByHandle(file, &info) &&
         !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
-        GetFileType(file) == FILE_TYPE_DISK && SameResolvedPath(file, expected);
+        GetFileType(file) == FILE_TYPE_DISK && SamePath(file, expected);
 }
 
 std::string Utf8(const wchar_t* text, int length) {
@@ -104,11 +128,13 @@ LocalLyricsResult LoadLocalLyrics(const Track& track, const std::function<bool()
         if (stop()) return {{}, "cancelled"};
         if (track.id.rfind("local-", 0) != 0 || track.source.empty()) return {{}, "not-local"};
         const auto source = std::filesystem::u8path(track.source);
+        // Sidecar and embedded lyrics are bounded small reads; a mapped volume (NAS)
+        // is allowed now that network libraries are supported, other device paths are not.
         const auto root = source.root_path().wstring();
-        // Do not turn a local lyric request into network or device I/O.
-        if (!source.is_absolute() || root.size() != 3 || root[1] != L':' ||
-            source.wstring().find(L':', 2) != std::wstring::npos ||
-            GetDriveTypeW(root.c_str()) == DRIVE_REMOTE) return {{}, "not-local"};
+        const auto text = source.wstring();
+        const bool network = text.rfind(L"\\\\", 0) == 0 && text.rfind(L"\\\\?\\", 0) != 0;
+        if (!source.is_absolute() || (!network && (root.size() != 3 || root[1] != L':' ||
+                text.find(L':', 2) != std::wstring::npos))) return {{}, "not-local"};
         // Pin the authorized audio entry until parsing completes; path-only
         // checks permit its replacement between validation and sidecar access.
         Handle audio{CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -120,13 +146,13 @@ LocalLyricsResult LoadLocalLyrics(const Track& track, const std::function<bool()
         if (file.value == INVALID_HANDLE_VALUE) {
             if (GetLastError() != ERROR_FILE_NOT_FOUND) return {{}, "missing"};
             auto embedded = EmbeddedLyrics(source);
-            if (embedded.empty() || stop() || !SameResolvedPath(audio.value, source)) return {{}, "missing"};
+            if (embedded.empty() || stop() || !SamePath(audio.value, source)) return {{}, "missing"};
             auto parsed = ParseLrc(embedded, track.duration);
             if (parsed.lines.empty()) return {{}, "missing"};
             return parsed;
         }
         LARGE_INTEGER size{};
-        if (!PlainDiskFile(file.value, path) || !SameResolvedPath(audio.value, source) ||
+        if (!PlainDiskFile(file.value, path) || !SamePath(audio.value, source) ||
             !GetFileSizeEx(file.value, &size) || size.QuadPart < 0 ||
             static_cast<unsigned long long>(size.QuadPart) > kLyricsMaxFileBytes) return {{}, "file-limit"};
         Handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
@@ -157,7 +183,7 @@ LocalLyricsResult LoadLocalLyrics(const Track& track, const std::function<bool()
             offset += received;
         }
         if (stop()) return {{}, "cancelled"};
-        if (!SameResolvedPath(audio.value, source) || !SameResolvedPath(file.value, path)) return {{}, "invalid-path"};
+        if (!SamePath(audio.value, source) || !SamePath(file.value, path)) return {{}, "invalid-path"};
         return ParseLrc(LyricsText(std::move(bytes)), track.duration);
     } catch (...) {
         return {{}, "invalid"};

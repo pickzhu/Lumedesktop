@@ -52,6 +52,9 @@ public:
     std::wstring State() const;
     std::optional<std::wstring> DrainNotification();
     void CancelActive();
+    // Preheats the provider runtime and the saved account state right after startup
+    // so the first visit to Music never waits on a cold host or a login refresh.
+    void Warm();
     void Shutdown();
     bool HasWork() const;
     std::optional<MusicProviderCredentialLease> AcquireCredentials(music::auth::Provider) const;

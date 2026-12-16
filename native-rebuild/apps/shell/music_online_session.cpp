@@ -232,9 +232,36 @@ struct MusicOnlineSession::Impl {
         CheckCancelled(cancelled);
         args["_userId"] = lease.userId;
         if (options.execute) return options.execute(lease.provider, action, args, lease.credentials, cancelled);
-        if (options.runtime) return options.runtime->Request("online", lease.provider, {{"action", action}, {"args", args}}, cancelled);
+        if (options.runtime) {
+            auto result = options.runtime->Request("online", lease.provider, {{"action", action}, {"args", args}}, cancelled);
+            // Qishui's home carries no recommended songs or collections: every
+            // recommendation it has is a personal-FM scene, which the home page
+            // filters out. Its explore stream is the same catalogue, so show that
+            // instead of an empty page.
+            if (lease.provider == Provider::Qishui && action == "home" && EmptyHome(result)) {
+                auto feed = args;
+                feed.erase("_userId");
+                feed["offset"] = 0;
+                try {
+                    const auto explore = options.runtime->Request("online", lease.provider,
+                        {{"action", "explore"}, {"args", feed}}, cancelled);
+                    CheckCancelled(cancelled);
+                    if (explore.is_object() && explore.contains("tracks") && explore["tracks"].is_array())
+                        result["tracks"] = explore["tracks"];
+                } catch (const std::exception&) { CheckCancelled(cancelled); }
+            }
+            return result;
+        }
         if (options.verification) throw std::runtime_error("service");
         return music::online::Execute(lease.provider, action, args, lease.credentials, cancelled);
+    }
+    static bool EmptyHome(const Json& page) {
+        if (!page.is_object()) return true;
+        for (const auto* key : {"tracks", "playlists", "recommendations"}) {
+            const auto found = page.find(key);
+            if (found != page.end() && found->is_array() && !found->empty()) return false;
+        }
+        return true;
     }
     Json PlaybackRead(const MusicProviderCredentialLease& lease, std::string_view action,
                       const Json& args, const Cancelled& cancelled) {

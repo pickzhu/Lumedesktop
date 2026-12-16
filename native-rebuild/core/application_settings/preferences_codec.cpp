@@ -10,33 +10,44 @@ DecodedPreferences DecodePreferences(std::string_view bytes) noexcept {
         if (!json.contains("version") || !json["version"].is_number_integer())
             return {{}, "preferences-invalid"};
         // Version 3 adds interfaceScale, version 4 adds the interface theme,
-        // version 5 adds update reminders, and version 6 adds performance settings.
-        if (json["version"] != 1 && json["version"] != 2 && json["version"] != 3 &&
-            json["version"] != 4 && json["version"] != 5 && json["version"] != 6)
+        // version 5 adds update reminders, and version 6 adds performance
+        // settings together with the diagnostic log level.
+        if (json["version"] < 1 || json["version"] > 6)
             return {{}, "preferences-version"};
-        const bool current = json["version"] == 6;
+        const auto version = json["version"].get<int>();
         const bool hasDirectory = json.contains("wallpaperDirectory");
         const bool hasScale = json.contains("interfaceScale");
         const bool hasTheme = json.contains("uiTheme");
         const bool hasUpdateReminders = json.contains("updateReminders");
         const bool hasPerformanceSettings = json.contains("performanceSettings");
+        const bool hasLogLevel = json.contains("logLevel");
         const bool hasBalancedMode = json.contains("balancedMode");
-        if ((json["version"] >= 3 && (!hasScale || !hasDirectory)) ||
-            (json["version"] < 3 && hasScale) || (json["version"] >= 4 && !hasTheme) ||
-            (json["version"] < 4 && hasTheme) || (json["version"] == 5 && !hasUpdateReminders) ||
-            (json["version"] < 5 && hasUpdateReminders) ||
-            (current && (!hasUpdateReminders || !hasPerformanceSettings || hasBalancedMode)) ||
-            (!current && (!hasBalancedMode || hasPerformanceSettings))) return {{}, "preferences-invalid"};
+        // Version 6 was published from two branches: one wrote the performance
+        // settings and dropped balancedMode, the other wrote the log level and
+        // kept it. Both shapes stay readable; every save writes both fields.
+        if ((version >= 3 && (!hasScale || !hasDirectory)) ||
+            (version < 3 && hasScale) || (version >= 4 && !hasTheme) ||
+            (version < 4 && hasTheme) || (version == 5 && !hasUpdateReminders) ||
+            (version < 5 && hasUpdateReminders) ||
+            (version < 6 && (hasPerformanceSettings || hasLogLevel)) ||
+            (version == 6 && !hasPerformanceSettings && !hasLogLevel))
+            return {{}, "preferences-invalid"};
         const bool hasGames=json.contains("gamePrograms");
-        const auto baseKeys = current ? 3u : 4u;
-        if (json.size() != baseKeys + (hasGames ? 1u : 0u) + (hasDirectory ? 1u : 0u) +
-                (hasScale ? 1u : 0u) + (hasTheme ? 1u : 0u) + (hasUpdateReminders ? 1u : 0u) +
-                (hasPerformanceSettings ? 1u : 0u) || !json.at("language").is_string() ||
-            (!current && !json.at("balancedMode").is_boolean()) || !json.at("autostart").is_boolean())
+        auto expectedKeys = 3u;  // version, language, autostart
+        expectedKeys += hasGames ? 1u : 0u;
+        expectedKeys += hasDirectory ? 1u : 0u;
+        expectedKeys += hasScale ? 1u : 0u;
+        expectedKeys += hasTheme ? 1u : 0u;
+        expectedKeys += hasUpdateReminders ? 1u : 0u;
+        expectedKeys += hasPerformanceSettings ? 1u : 0u;
+        expectedKeys += hasLogLevel ? 1u : 0u;
+        expectedKeys += hasBalancedMode ? 1u : 0u;
+        if (json.size() != expectedKeys || !json.at("language").is_string() ||
+            (hasBalancedMode && !json.at("balancedMode").is_boolean()) || !json.at("autostart").is_boolean())
             return {{}, "preferences-invalid"};
         Preferences preferences;
         preferences.language = json["language"].get<std::string>();
-        if (!current) {
+        if (hasBalancedMode) {
             preferences.balancedMode = json["balancedMode"].get<bool>();
             // Preserve the old master switch's fullscreen intent when upgrading.
             // The new settings retain the screenshot defaults for fresh installs.
@@ -65,6 +76,13 @@ DecodedPreferences DecodePreferences(std::string_view bytes) noexcept {
             settings.displayPausePolicy = value["displayPausePolicy"].get<std::string>();
             settings.algorithm = value["algorithm"].get<std::string>();
             if (!IsValidPerformanceSettings(settings)) return {{}, "preferences-invalid"};
+        }
+        if (hasLogLevel) {
+            if (!json.at("logLevel").is_string()) return {{}, "preferences-invalid"};
+            preferences.logLevel = json.at("logLevel").get<std::string>();
+            if (preferences.logLevel != "off" && preferences.logLevel != "error" &&
+                preferences.logLevel != "warn" && preferences.logLevel != "info" &&
+                preferences.logLevel != "debug") return {{}, "preferences-invalid"};
         }
         if (hasUpdateReminders) {
             if (!json.at("updateReminders").is_boolean()) return {{}, "preferences-invalid"};
@@ -112,6 +130,7 @@ std::string EncodePreferences(const Preferences& preferences) {
         {"autostart", preferences.autostart},
         {"wallpaperDirectory", preferences.wallpaperDirectory}, {"interfaceScale", preferences.interfaceScale},
         {"uiTheme", preferences.uiTheme}, {"updateReminders", preferences.updateReminders},
+        {"logLevel", preferences.logLevel},
         {"performanceSettings", {{"fullscreenBehavior", performance.fullscreenBehavior},
             {"focusBehavior", performance.focusBehavior}, {"batteryBehavior", performance.batteryBehavior},
             {"powerSaverBehavior", performance.powerSaverBehavior},
@@ -133,6 +152,7 @@ std::wstring SerializeSnapshot(const Snapshot& state) {
             {"displayPausePolicy", performance.displayPausePolicy}, {"algorithm", performance.algorithm}}},
         {"autostart", state.preferences.autostart},
         {"updateReminders", state.preferences.updateReminders},
+        {"logLevel", state.preferences.logLevel},
         {"interfaceScale", state.preferences.interfaceScale}, {"gamePrograms", state.preferences.gamePrograms},
         {"uiTheme", state.preferences.uiTheme},
         {"dataDirectory", state.dataDirectory}, {"wallpaperDirectory", state.wallpaperDirectory},

@@ -246,3 +246,6 @@
     transition: none;
   }
 }
+
+/* Local build: the Lume account entry and its sign-in prompt are removed. */
+.lume-titlebar__account { display: none !important; }

@@ -1,5 +1,6 @@
 #include "platform/windows/music_audio_engine.h"
 #include "platform/windows/music_http_flac_decoder.h"
+#include "platform/windows/music_remote_cache.h"
 
 #include <windows.h>
 #include <mmsystem.h>
@@ -10,9 +11,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <optional>
@@ -27,6 +30,12 @@ constexpr std::size_t kBuffers = 4;
 constexpr std::size_t kWindowFrames = 256;
 constexpr double kPi = 3.14159265358979323846;
 constexpr DWORD kAudioStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+// A pause that cuts the waveform mid-cycle clicks; ramping the gain for this
+// long leaves the ear with a stop instead of a snap.
+constexpr int kFadeMs = 1000;
+// Buffers queued before a pause still play at full gain; wait them out before
+// the device is paused, otherwise the tail is cut at the queue boundary.
+constexpr int kQueueDrainMs = 200;
 
 std::wstring WideSource(const std::string& source) {
     if (source.empty() || source.size() > 4096 || source.find('\0') != std::string::npos ||
@@ -100,8 +109,15 @@ struct WindowsAudioEngine::Impl {
 
     bool Load(const std::string& source) {
         Stop();
-        const auto wide = WideSource(source);
+        auto wide = WideSource(source);
         if (wide.empty() || !Initialize()) return false;
+        // Media Foundation's file source cannot seek through some redirectors
+        // (RaiDrive/WebDAV, SMB drives). Stage those sources locally first so any
+        // library reachable from Explorer still plays.
+        if (IsRemoteMusicPath(wide)) {
+            const auto staged = EnsureCachedMusic(wide);
+            if (!staged.empty()) wide = staged;
+        }
         flac = std::make_unique<HttpFlacDecoder>();
         if (!flac->Open(wide)) flac.reset();
         if (!flac && FAILED(MFCreateSourceReaderFromURL(wide.c_str(), nullptr, &reader))) return false;
@@ -161,6 +177,56 @@ struct WindowsAudioEngine::Impl {
         if (!output) return true;
         const auto level = static_cast<DWORD>(std::lround((muted ? 0.0 : volume) * 65535));
         return waveOutSetVolume(output, level | (level << 16)) == MMSYSERR_NOERROR;
+    }
+
+    // The taper lives in the samples, not in waveOutSetVolume: several shared
+    // mode drivers accept a device-volume ramp and then ignore it, which is
+    // exactly how the "fade" turned into a hard cut on the user's machine.
+    // `gain` is owned by the decode thread; `fade` is the target it walks to.
+    void ApplyFade(std::int16_t* pcm, std::size_t samples) {
+        if (!samples) return;
+        const auto target = fade.load();
+        std::size_t begin = 0;
+        // The buffers handed to the device before the pause still play at full
+        // gain; hold the taper until that much audio has been re-rendered,
+        // otherwise the drop lands while the old queue is still audible.
+        if (fadeDelaySamples) {
+            begin = std::min(fadeDelaySamples, samples);
+            fadeDelaySamples -= begin;
+            if (gain != 1.0)
+                for (std::size_t i = 0; i < begin; ++i)
+                    pcm[i] = static_cast<std::int16_t>(std::lround(pcm[i] * gain));
+        }
+        if (begin >= samples) return;
+        if (!gainFollow || std::abs(gain - target) < 1e-6) {
+            gain = target;
+            if (gain == 1.0) return;
+            for (std::size_t i = begin; i < samples; ++i)
+                pcm[i] = static_cast<std::int16_t>(std::lround(pcm[i] * gain));
+            return;
+        }
+        const auto step = 1.0 / std::max(1.0, kFadeMs / 1000.0 * format.nSamplesPerSec);
+        for (std::size_t i = begin; i < samples; ++i) {
+            gain += std::clamp(target - gain, -step, step);
+            pcm[i] = static_cast<std::int16_t>(std::lround(pcm[i] * gain));
+        }
+    }
+
+    // The device keeps playing the buffers queued before the pause (~200 ms)
+    // while fresh ones taper, so the device is only told to pause once the
+    // whole tail has drained to silence.
+    void PauseAfterRamp(std::uint64_t sequence, int delayMs) {
+        std::lock_guard spawn(fadeMutex);
+        if (pauser.joinable()) pauser.join();
+        pauser = std::thread([this, sequence, delayMs] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(delayMs + kFadeMs + 80));
+            std::lock_guard lock(mutex);
+            if (sequence != fadeSequence.load() || !output || !loaded || !pausing) return;
+            playing = false;
+            pausing = false;
+            waveOutPause(output);
+            condition.notify_one();
+        });
     }
 
     std::uint64_t OutputFrames() const {
@@ -235,9 +301,15 @@ struct WindowsAudioEngine::Impl {
 
     void Stop() {
         {
+            std::lock_guard lock(fadeMutex);
+            ++fadeSequence;
+            if (pauser.joinable()) pauser.join();
+        }
+        {
             std::lock_guard lock(mutex);
             stopping = true;
             playing = false;
+            pausing = false;
             condition.notify_all();
         }
         if (worker.joinable()) worker.join();
@@ -254,6 +326,11 @@ struct WindowsAudioEngine::Impl {
         discardBefore.reset();
         sourceChannels = 2;
         sourceBits = 16;
+        fade = 1;
+        gain = 1;
+        gainFollow = false;
+        fadeDelaySamples = 0;
+        pausing = false;
         ++generation;
     }
 
@@ -357,6 +434,7 @@ struct WindowsAudioEngine::Impl {
                     static_cast<std::size_t>(format.nSamplesPerSec / 20) * format.nChannels);
                 std::copy_n(pending.data() + pendingOffset, count, buffer.pcm.data());
                 pendingOffset += count;
+                ApplyFade(buffer.pcm.data(), count);
                 buffer.frames = count / format.nChannels;
                 buffer.firstFrame = submitted;
                 buffer.header = {};
@@ -414,7 +492,19 @@ struct WindowsAudioEngine::Impl {
     bool preparing = false, prepared = false, followSeek = false;
     UINT32 sourceChannels = 2, sourceBits = 16;
     double duration = 0, basePosition = 0, volume = 1;
-    bool muted = false, playing = false, loaded = false;
+    // Target of the sample taper; the decode thread walks `gain` towards it.
+    std::atomic<double> fade{1.0};
+    // Owned by the decode thread (guarded by mutex): current taper gain, and
+    // whether it should glide instead of snapping to the target.
+    double gain = 1.0;
+    bool gainFollow = false;
+    // Interleaved samples that still play at full gain before the taper starts.
+    std::size_t fadeDelaySamples = 0;
+    // The pause watcher runs on its own thread; fadeMutex only serializes spawns.
+    std::thread pauser;
+    std::mutex fadeMutex;
+    std::atomic<std::uint64_t> fadeSequence{0};
+    bool muted = false, playing = false, pausing = false, loaded = false;
     bool stopping = false, end = false, failed = false;
     bool comStarted = false, mfStarted = false;
 };
@@ -425,24 +515,54 @@ bool WindowsAudioEngine::Load(const std::string& source) { return impl_->Load(so
 void WindowsAudioEngine::Stop() { impl_->Stop(); }
 
 bool WindowsAudioEngine::Play() {
-    std::lock_guard lock(impl_->mutex);
-    if (!impl_->loaded || impl_->failed || waveOutRestart(impl_->output) != MMSYSERR_NOERROR) return false;
-    impl_->playing = true;
-    impl_->condition.notify_one();
+    {
+        std::lock_guard lock(impl_->mutex);
+        if (!impl_->loaded || impl_->failed || waveOutRestart(impl_->output) != MMSYSERR_NOERROR) return false;
+        impl_->playing = true;
+        impl_->pausing = false;
+        // A resume ramps up from whatever the fade left behind (silence).
+        impl_->gainFollow = true;
+        impl_->fadeDelaySamples = 0;
+        impl_->fade = 1.0;
+        impl_->condition.notify_one();
+    }
     return true;
 }
 
 bool WindowsAudioEngine::Pause() {
-    std::lock_guard lock(impl_->mutex);
-    if (!impl_->loaded || waveOutPause(impl_->output) != MMSYSERR_NOERROR) return false;
-    impl_->playing = false;
-    impl_->condition.notify_one();
+    std::uint64_t sequence = 0;
+    int delayMs = 0;
+    {
+        std::lock_guard lock(impl_->mutex);
+        if (!impl_->loaded) return false;
+        if (!impl_->playing) return !impl_->failed;
+        if (impl_->pausing) return true;
+        // Keep decoding: the taper has to be rendered into the next buffers,
+        // because the device ignores a volume ramp on this driver.
+        const auto played = std::min(impl_->OutputFrames(), impl_->submitted);
+        const auto outstanding = impl_->submitted > played ? impl_->submitted - played : 0;
+        impl_->pausing = true;
+        impl_->gainFollow = true;
+        impl_->fade = 0.0;
+        impl_->fadeDelaySamples = outstanding * impl_->format.nChannels;
+        delayMs = impl_->format.nSamplesPerSec
+            ? static_cast<int>(outstanding * 1000 / impl_->format.nSamplesPerSec) : kQueueDrainMs;
+        sequence = ++impl_->fadeSequence;
+    }
+    impl_->PauseAfterRamp(sequence, delayMs);
     return true;
 }
 
 bool WindowsAudioEngine::Seek(double position) {
     std::lock_guard lock(impl_->mutex);
     if (!impl_->loaded || !std::isfinite(position) || position < 0 || position > 1e9) return false;
+    // A seek owns the device now: drop any pending ramp and restore full gain.
+    ++impl_->fadeSequence;
+    impl_->fade = 1;
+    impl_->gain = 1;
+    impl_->gainFollow = false;
+    impl_->fadeDelaySamples = 0;
+    impl_->pausing = false;
     const double target = impl_->duration > 0 ? std::min(position, impl_->duration) : position;
     impl_->playing = false;
     impl_->ResetBuffers();
@@ -485,7 +605,8 @@ double WindowsAudioEngine::Duration() const {
 
 bool WindowsAudioEngine::Playing() const {
     std::lock_guard lock(impl_->mutex);
-    return impl_->playing;
+    // A running taper already counts as paused for the UI.
+    return impl_->playing && !impl_->pausing;
 }
 
 bool WindowsAudioEngine::SetVolume(double volume) {
@@ -509,7 +630,7 @@ bool WindowsAudioEngine::SetMuted(bool muted) {
 
 AudioAnalysis WindowsAudioEngine::Analysis() const {
     std::lock_guard lock(impl_->mutex);
-    if (!impl_->playing || impl_->muted || impl_->volume == 0 || impl_->failed) return {};
+    if (!impl_->playing || impl_->pausing || impl_->muted || impl_->volume == 0 || impl_->failed) return {};
     const auto cursor = impl_->OutputFrames();
     for (const auto& buffer : impl_->buffers) {
         if (!buffer.queued || cursor < buffer.firstFrame || cursor >= buffer.firstFrame + buffer.frames) continue;
