@@ -160,6 +160,114 @@ std::optional<Snapshot> ParseMet(std::string_view body, const Location& location
         return result;
     } catch (const std::exception&) { return {}; }
 }
+// Open-Meteo returns every time already in the requested place's own zone
+// (timezone=auto) together with utc_offset_seconds, so no LocalTime port is
+// involved and a hand-entered address shows its own local hours.
+std::optional<Snapshot> ParseOpenMeteo(std::string_view body, const Location& location,
+    std::string_view cityId, Millis now, Millis fetchedAt) {
+    try {
+        if (!ValidLocation(location) || !ValidCity(cityId) || now < 0 ||
+            now > 253402300799999LL || fetchedAt < 0 || fetchedAt > now) return {};
+        const auto root = Parse(body, ProviderMaxBytes);
+        const auto zone = Text(root.at("timezone"));
+        if (zone.empty() || zone.size() > 64) return {};
+        const auto offsetSeconds = Number(root.at("utc_offset_seconds"), -14 * 3600, 14 * 3600);
+        if (std::fmod(offsetSeconds, 60) != 0) return {};
+        const int offset = static_cast<int>(offsetSeconds) / 60;
+        const auto& hourly = root.at("hourly");
+        const auto& times = hourly.at("time");
+        const auto& temperatures = hourly.at("temperature_2m");
+        const auto& codes = hourly.at("weather_code");
+        if (!times.is_array() || times.size() < 6 || times.size() > 240 ||
+            !temperatures.is_array() || temperatures.size() < times.size() ||
+            !codes.is_array() || codes.size() < times.size()) return {};
+        const auto stamp = [&](const Json& value) {
+            const auto text = Text(value);
+            const auto minute = text.size() == 16 && text[10] == 'T' && text[13] == ':' ?
+                ParseLocalMinute(text, offset) : std::nullopt;
+            if (!minute) Invalid();
+            return std::pair<std::string, Millis>{text, *minute};
+        };
+        const auto localNow = Text(root.at("current").at("time"));
+        if (localNow.size() < 16) return {};
+        std::size_t index = times.size();
+        std::optional<Millis> previous;
+        for (std::size_t i = 0; i < times.size(); ++i) {
+            const auto [text, minute] = stamp(times[i]);
+            if (previous && minute != *previous + Hour) return {};
+            previous = minute;
+            if (text.compare(0, 13, localNow, 0, 13) == 0 && index == times.size()) index = i;
+        }
+        if (index == times.size() || times.size() - index < 6) return {};
+        Snapshot result;
+        result.cityId = cityId;
+        result.cityName = location.name.empty() ? u8"当前位置" : location.name;
+        result.location = location;
+        result.location.timezone = zone;
+        result.timezone = zone;
+        result.source = Source::OpenMeteo;
+        result.sourceUrl = "https://api.open-meteo.com/v1/forecast";
+        result.updatedAt = fetchedAt;
+        result.sourceUpdatedAt = fetchedAt;
+        result.validAt = stamp(times[index]).second;
+        const auto distance = result.validAt > now ? result.validAt - now : now - result.validAt;
+        if (distance > 3 * Hour) return {};
+        result.remainingDay = true;
+        const Json dayFlags = hourly.contains("is_day") ? hourly.at("is_day") : Json();
+        for (std::size_t i = 0; i < 6; ++i) {
+            const auto [text, minute] = stamp(times[index + i]);
+            (void)minute;
+            const int code = Code(codes.at(index + i));
+            std::optional<bool> day;
+            if (dayFlags.is_array() && dayFlags.size() > index + i)
+                day = Number(dayFlags.at(index + i), 0, 1) >= 0.5;
+            result.hourly.push_back({text, Number(temperatures.at(index + i), -100, 70), code,
+                ConditionLabel(code), day});
+        }
+        const auto& daily = root.at("daily");
+        const auto& dates = daily.at("time");
+        const auto& highs = daily.at("temperature_2m_max");
+        const auto& lows = daily.at("temperature_2m_min");
+        const auto& dayCodes = daily.at("weather_code");
+        if (!dates.is_array() || dates.size() > 16 || !highs.is_array() || !lows.is_array() ||
+            !dayCodes.is_array() || highs.size() < dates.size() || lows.size() < dates.size() ||
+            dayCodes.size() < dates.size()) return {};
+        for (std::size_t i = 0; i < dates.size() && result.forecast.size() < 3; ++i) {
+            const auto date = Text(dates.at(i));
+            const auto midnight = date.size() == 10 ? ParseLocalMinute(date + "T00:00", offset) : std::nullopt;
+            if (!midnight) return {};
+            if (*midnight + Day <= result.validAt) continue;
+            const int code = Code(dayCodes.at(i));
+            result.forecast.push_back({date, Number(highs.at(i), -100, 70), Number(lows.at(i), -100, 70),
+                code, ConditionLabel(code)});
+            if (result.forecast.size() == 1) {
+                for (auto* pair : {&result.sunrise, &result.sunset}) {
+                    const char* key = pair == &result.sunrise ? "sunrise" : "sunset";
+                    if (!daily.contains(key) || !daily.at(key).is_array() ||
+                        daily.at(key).size() <= i) continue;
+                    const auto text = Text(daily.at(key).at(i));
+                    if (text.size() >= 16 && text[13] == ':') *pair = text.substr(11, 5);
+                }
+            }
+        }
+        const auto& current = root.at("current");
+        result.temperature = Number(current.at("temperature_2m"), -100, 70);
+        result.humidity = Number(current.at("relative_humidity_2m"), 0, 100);
+        result.weatherCode = Code(current.at("weather_code"));
+        result.condition = ConditionLabel(result.weatherCode);
+        result.isDay = Number(current.at("is_day"), 0, 1) >= 0.5;
+        const auto optional = [&](const Json& object, const char* key, double low, double high) {
+            return object.contains(key) ? std::optional<double>(Number(object.at(key), low, high)) : std::nullopt;
+        };
+        result.apparentTemperature = optional(current, "apparent_temperature", -120, 100);
+        result.windSpeed = optional(current, "wind_speed_10m", 0, 540);
+        result.windDirection = optional(current, "wind_direction_10m", 0, 360);
+        result.pressure = optional(current, "surface_pressure", 300, 1200);
+        result.precipitation = optional(current, "precipitation", 0, 100);
+        if (!ValidSnapshot(result)) return {};
+        return result;
+    } catch (const std::exception&) { return {}; }
+}
 std::optional<std::string> EncodeCache(const Snapshot& value) {
     try {
         if (!ValidSnapshot(value)) return {};
@@ -167,7 +275,8 @@ std::optional<std::string> EncodeCache(const Snapshot& value) {
             {"cityId", value.cityId}, {"cityName", value.cityName},
             {"location", {{"latitude", value.location.latitude}, {"longitude", value.location.longitude},
                 {"name", value.location.name}, {"timezone", value.location.timezone}}},
-            {"source", value.source == Source::Qweather ? "qweather-page" : "met-norway"},
+            {"source", value.source == Source::Qweather ? "qweather-page" :
+                value.source == Source::MetNorway ? "met-norway" : "open-meteo"},
             {"dataKind", value.source == Source::Qweather ? "observation" : "forecast"},
             {"sourceUrl", value.sourceUrl}, {"timezone", value.timezone},
             {"updatedAt", value.updatedAt}, {"sourceUpdatedAt", value.sourceUpdatedAt}, {"validAt", value.validAt},
@@ -210,8 +319,9 @@ std::optional<Snapshot> DecodeCache(std::string_view text, std::string_view city
         result.cityName = Text(input.at("cityName"));
         result.location = ReadLocation(input.at("location"));
         const auto source = Text(input.at("source"));
-        if (source != "qweather-page" && source != "met-norway") return {};
-        result.source = source == "qweather-page" ? Source::Qweather : Source::MetNorway;
+        if (source != "qweather-page" && source != "met-norway" && source != "open-meteo") return {};
+        result.source = source == "qweather-page" ? Source::Qweather :
+            source == "met-norway" ? Source::MetNorway : Source::OpenMeteo;
         if (Text(input.at("dataKind")) != (result.source == Source::Qweather ? "observation" : "forecast")) return {};
         result.sourceUrl = Text(input.at("sourceUrl"));
         result.timezone = Text(input.at("timezone"));

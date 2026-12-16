@@ -27,11 +27,14 @@ lume_enable_native_warnings(lume-music-host-runtime)
 add_library(lume-music-library STATIC
   apps/shell/music_library_session.cpp
   apps/shell/music_library_worker.cpp
+  apps/shell/music_nas_session.cpp
   platform/windows/music_metadata.cpp
+  platform/windows/music_nas_client.cpp
+  platform/windows/music_remote_cache.cpp
 )
 target_include_directories(lume-music-library PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lume-music-library PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(lume-music-library PUBLIC lume-music-local PRIVATE lume-platform-windows ole32 shell32 windowscodecs uuid)
+target_link_libraries(lume-music-library PUBLIC lume-music-local PRIVATE lume-platform-windows ole32 shell32 windowscodecs uuid winhttp crypt32)
 lume_enable_native_warnings(lume-music-library)
 
 add_library(lume-music-accounts STATIC
@@ -165,7 +168,7 @@ target_link_libraries(lume-today-todo-session PUBLIC lume-native-calendar lume-w
 lume_enable_native_warnings(lume-today-todo-session)
 
 add_library(lume-desktop-application STATIC apps/shell/desktop_application.cpp apps/shell/glass_settings_session.cpp apps/shell/diagnostic_operations.cpp apps/shell/island_adapter.cpp apps/shell/music_session.cpp apps/shell/music_background_session.cpp platform/windows/application_tray.cpp
-  platform/windows/shell_activation.cpp platform/windows/music_system_fonts.cpp apps/shell/music_font_asset_session.cpp)
+  platform/windows/shell_activation.cpp platform/windows/music_system_fonts.cpp apps/shell/music_font_asset_session.cpp platform/windows/music_online_cache.cpp)
 
 add_library(lume-desktop-service-lifecycle STATIC apps/shell/desktop_service_lifecycle.cpp)
 target_include_directories(lume-desktop-service-lifecycle PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -212,7 +215,7 @@ target_link_libraries(lume-wallpaper-session PUBLIC lume-platform-windows lume-w
 lume_enable_native_warnings(lume-wallpaper-session)
 target_include_directories(lume-desktop-application PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lume-desktop-application PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(lume-desktop-application PUBLIC lume-calendar-session lume-today-todo-session lume-performance-session lume-pomodoro-session lume-countdown-session lume-moments-session lume-spectrum-session lume-almanac-session lume-weather-session lume-organizer-session lume-desktop-icons-session lume-taskbar-session lume-minimize-animation-session lume-wallpaper-session lume-native-clock lume-page-window lume-native-reminder lume-application-settings-session lume-account-session lume-update-notification-session lume-music-host-client lume-music-local lume-music-preferences lume-music-accounts lume-music-score-source PRIVATE shell32 ole32 bcrypt)
+target_link_libraries(lume-desktop-application PUBLIC lume-calendar-session lume-today-todo-session lume-performance-session lume-pomodoro-session lume-countdown-session lume-moments-session lume-spectrum-session lume-almanac-session lume-weather-session lume-organizer-session lume-desktop-icons-session lume-taskbar-session lume-minimize-animation-session lume-wallpaper-session lume-native-clock lume-page-window lume-native-reminder lume-application-settings-session lume-account-session lume-update-notification-session lume-music-host-client lume-music-local lume-music-preferences lume-music-accounts lume-music-score-source PRIVATE shell32 ole32 bcrypt winhttp)
 lume_enable_native_warnings(lume-desktop-application)
 target_link_libraries(lume-desktop-application PUBLIC lume-music-online)
 target_link_libraries(lume-desktop-application PUBLIC lume-radial-session lume-dock-session)

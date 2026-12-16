@@ -604,12 +604,19 @@ void DrawBoard(Canvas& c,const CalendarLayout& l,const calendar::CalendarModel& 
         c.Line(up.x,up.y,up.Right(),up.y,D2D1::ColorF(1,1,1,.14f));
         c.Text(L"近期安排",{up.x,up.y+10,up.width-40,28},12,dim,DWRITE_FONT_WEIGHT_SEMI_BOLD,false);
         std::vector<std::pair<std::size_t,calendar::Date>> items;
+        // A task spanning several days is listed by ForDay() on every day it
+        // covers (the month grid and the day agenda want that), but this list
+        // is one row per task: without this, a week-long task showed up seven
+        // times.
+        std::vector<std::size_t> listed;
         for(int k=0;k<14&&usable;++k){
             const auto d=calendar::AddDays(today,k);if(!d)break;
             auto list=tasksOn(*d);
             std::stable_sort(list.begin(),list.end(),[&](auto x,auto y){return (task(x).schedule?task(x).schedule->startAt:INT64_MAX)<(task(y).schedule?task(y).schedule->startAt:INT64_MAX);});
             for(const auto i:list){const auto& t=task(i);
                 if(t.completed||(t.schedule&&view.now&&t.schedule->endAt<=view.now))continue;
+                if(std::find(listed.begin(),listed.end(),i)!=listed.end())continue;
+                listed.push_back(i);
                 items.emplace_back(i,*d);}
         }
         const int columns=up.width>=520?2:1;const float itemH=42,gap=8,colGap=16;

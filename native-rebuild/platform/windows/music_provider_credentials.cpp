@@ -2,6 +2,7 @@
 #include "platform/windows/music_provider_http.h"
 #include <windows.h>
 #include <wincrypt.h>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -9,6 +10,8 @@
 namespace lume::music::auth {
 namespace {
 constexpr std::size_t Limit = 64 * 1024;
+// Profile cache only (four providers, no secrets); the cap also bounds a bad file.
+constexpr std::size_t IdentityCacheLimit = 16 * 1024;
 std::mutex StoreMutex;
 [[noreturn]] void Fail() { throw std::runtime_error("music credential storage error"); }
 void Require(bool ok) { if (!ok) Fail(); }
@@ -189,5 +192,49 @@ void ClearCredentials(const std::filesystem::path& root, Provider provider) {
         FILE_DISPOSITION_INFO disposition{TRUE};
         Require(SetFileInformationByHandle(file.value, FileDispositionInfo, &disposition, sizeof(disposition)));
     } catch (...) { Fail(); }
+}
+
+// The identity cache is public data (no token), so it is a plain small JSON file
+// next to the DPAPI store. It is rewritten only when a session status changes.
+Json LoadAccountIdentity(const std::filesystem::path& root) {
+    try {
+        if (root.empty()) return Json::object();
+        const auto path = root / L"account-identity.json";
+        std::error_code error;
+        const auto size = std::filesystem::file_size(path, error);
+        if (error || !size || size > IdentityCacheLimit) return Json::object();
+        std::ifstream input(path, std::ios::binary);
+        if (!input) return Json::object();
+        std::string text(static_cast<std::size_t>(size), '\0');
+        input.read(text.data(), static_cast<std::streamsize>(text.size()));
+        if (!input) return Json::object();
+        auto json = Json::parse(text, nullptr, false);
+        if (!json.is_object() || json.value("version", 0) != 1 ||
+            !json.contains("providers") || !json.at("providers").is_object()) return Json::object();
+        return json;
+    } catch (...) { return Json::object(); }
+}
+void SaveAccountIdentity(const std::filesystem::path& root, const Json& identity) {
+    if (root.empty() || !identity.is_object()) return;
+    try {
+        std::error_code error;
+        std::filesystem::create_directories(root, error);
+        const auto path = root / L"account-identity.json";
+        auto temp = path;
+        temp += L".tmp";
+        {
+            std::ofstream output(temp, std::ios::binary | std::ios::trunc);
+            if (!output) return;
+            output << identity.dump();
+            output.flush();
+            if (!output) { output.close(); std::filesystem::remove(temp, error); return; }
+        }
+        std::filesystem::rename(temp, path, error);
+        if (error) {
+            std::filesystem::remove(path, error);
+            std::filesystem::rename(temp, path, error);
+        }
+        if (error) std::filesystem::remove(temp, error);
+    } catch (...) {}
 }
 }  // namespace lume::music::auth

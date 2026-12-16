@@ -21,8 +21,9 @@ export function countdownDays(value){
 export function countdownSummary(p){
   if(!p.set)return t('还没有设置日期','No date set yet');
   const date=countdownDateValue(p.date).replaceAll('-','.');
+  const shown=p.lunar?`${t('农历','Lunar')} ${lunarDateLabel(p.lunarMonth,p.lunarDay)} · ${date}`:date;
   const count=p.days>0?t(`还有 ${p.days} 天`,`${p.days} days to go`):p.days<0?t(`已过去 ${-p.days} 天`,`${-p.days} days since`):p.mode==='up'?t('第一天','Day one'):t('就是今天','Today');
-  return `${p.title} · ${date} · ${count}`;
+  return `${p.title} · ${shown} · ${count}`;
 }
 export function countdownStatus(state){
   if(state.countdownStatus==='saving')return '';
@@ -45,6 +46,13 @@ export function countdownNotice(state,{previousStatus,hasInlineStatus=false}={})
   return null;
 }
 const custom=p=>p.preset==='custom';
+const lunarMonthNames=['正月','二月','三月','四月','五月','六月','七月','八月','九月','十月','冬月','腊月'];
+const lunarDayNames=['初一','初二','初三','初四','初五','初六','初七','初八','初九','初十',
+  '十一','十二','十三','十四','十五','十六','十七','十八','十九','二十',
+  '廿一','廿二','廿三','廿四','廿五','廿六','廿七','廿八','廿九','三十'];
+export const lunarDateLabel=(month,day)=>`${lunarMonthNames[(month||1)-1]||'正月'}${lunarDayNames[(day||1)-1]||'初一'}`;
+export const lunarMonths=()=>lunarMonthNames.map((name,index)=>[String(index+1),name]);
+export const lunarDays=()=>lunarDayNames.map((name,index)=>[String(index+1),name]);
 export function countdownPage(state,tab='settings'){
   const description=t('在桌面倒数到一个日子，或者从一个日子起正数：节日、生日、纪念日、截止日。','Count down to a day on your desktop, or up from one: a holiday, a birthday, an anniversary, a deadline.');
   const disabled=state.countdownStatus==='saving',p=state.countdown;
@@ -52,9 +60,12 @@ export function countdownPage(state,tab='settings'){
     settingsGroup(
       `<div class="setting-row"><label data-countdown-summary>${h(countdownSummary(p))}</label><div class="clock-position"><button type="button" class="settings-reset-button clock-position-button" data-action="countdown-edit" ${disabled?'disabled':''}><span class="settings-reset-button__label">${t('编辑标题和日期','Edit title and date')}</span></button></div></div>`+
       `<div class="setting-row"><label for="countdown-preset">${t('日子','Day')}</label>${settingsSelect('countdown-preset',t('日子','Day'),p.preset,countdownPresets(),disabled)}</div>`+
+      `<div class="setting-row"><label>${t('农历','Lunar calendar')}</label>${toggle(!!p.lunar,t('按农历设置日子','Set the day by the lunar calendar'),'countdown-lunar',disabled)}</div>`+
       `<div class="setting-row"><label for="countdown-mode">${t('计数方式','Counting')}</label>${settingsSelect('countdown-mode',t('计数方式','Counting'),p.mode,modes(),disabled)}</div>`+
-      `<div class="setting-row" data-countdown-custom${custom(p)?'':' hidden'}><label for="countdown-date">${t('日期','Date')}</label><input id="countdown-date" class="settings-date" type="date" data-countdown-date min="1970-01-02" max="9999-12-31" value="${h(countdownDateValue(p.date))}" ${disabled?'disabled':''}></div>`+
-      `<div class="setting-row" data-countdown-yearly${custom(p)&&p.mode==='down'?'':' hidden'}><label>${t('每年重复','Repeat every year')}</label>${toggle(p.yearly,t('每年重复','Repeat every year'),'countdown-yearly',disabled)}</div>`,
+      `<div class="setting-row" data-countdown-custom${custom(p)&&!p.lunar?'':' hidden'}><label for="countdown-date">${t('日期','Date')}</label><input id="countdown-date" class="settings-date" type="date" data-countdown-date min="1970-01-02" max="9999-12-31" value="${h(countdownDateValue(p.date))}" ${disabled?'disabled':''}></div>`+
+      `<div class="setting-row" data-countdown-lunar-month${custom(p)&&p.lunar?'':' hidden'}><label for="countdown-lunar-month">${t('农历月份','Lunar month')}</label>${settingsSelect('countdown-lunar-month',t('农历月份','Lunar month'),String(p.lunarMonth||1),lunarMonths(),disabled)}</div>`+
+      `<div class="setting-row" data-countdown-lunar-day${custom(p)&&p.lunar?'':' hidden'}><label for="countdown-lunar-day">${t('农历日','Lunar day')}</label>${settingsSelect('countdown-lunar-day',t('农历日','Lunar day'),String(p.lunarDay||1),lunarDays(),disabled)}</div>`+
+      `<div class="setting-row" data-countdown-yearly${custom(p)&&p.mode==='down'?'':' hidden'}><label>${p.lunar?t('每年重复（农历固定）','Repeat every year (lunar)'):t('每年重复','Repeat every year')}</label>${toggle(p.lunar?true:p.yearly,p.lunar?t('农历日期每年重复，不可关闭','Lunar dates repeat every year and cannot be turned off'):t('每年重复','Repeat every year'),'countdown-yearly',disabled||!!p.lunar)}</div>`,
       t('事件','Event'))+
     settingsGroup(
       `<div class="setting-row"><label for="countdown-style">${t('倒数日样式','Style')}</label>${settingsSelect('countdown-style',t('倒数日样式','Style'),p.style||'1',countdownStyles(),disabled)}</div>`+
@@ -76,17 +87,25 @@ export function syncCountdownControls(root,state){
   root.querySelectorAll('[data-action="countdown-toggle"]').forEach(button=>{
     button.classList.toggle('checked',p.enabled);button.setAttribute('aria-checked',String(p.enabled));button.disabled=disabled;
   });
+  root.querySelectorAll('[data-action="countdown-lunar"]').forEach(button=>{
+    button.classList.toggle('checked',!!p.lunar);button.setAttribute('aria-checked',String(!!p.lunar));button.disabled=disabled;
+  });
   root.querySelectorAll('[data-action="countdown-yearly"]').forEach(button=>{
-    button.classList.toggle('checked',p.yearly);button.setAttribute('aria-checked',String(p.yearly));button.disabled=disabled;
+    const on=p.lunar?true:p.yearly;
+    button.classList.toggle('checked',on);button.setAttribute('aria-checked',String(on));button.disabled=disabled||!!p.lunar;
   });
   const summary=root.querySelector('[data-countdown-summary]');if(summary)summary.textContent=countdownSummary(p);
   const edit=root.querySelector('[data-action="countdown-edit"]');if(edit)edit.disabled=disabled;
-  const customRow=root.querySelector('[data-countdown-custom]');if(customRow)customRow.hidden=!custom(p);
+  const customRow=root.querySelector('[data-countdown-custom]');if(customRow)customRow.hidden=!(custom(p)&&!p.lunar);
+  const lunarMonthRow=root.querySelector('[data-countdown-lunar-month]');if(lunarMonthRow)lunarMonthRow.hidden=!(custom(p)&&p.lunar);
+  const lunarDayRow=root.querySelector('[data-countdown-lunar-day]');if(lunarDayRow)lunarDayRow.hidden=!(custom(p)&&p.lunar);
   const yearlyRow=root.querySelector('[data-countdown-yearly]');if(yearlyRow)yearlyRow.hidden=!(custom(p)&&p.mode==='down');
   const date=root.querySelector('[data-countdown-date]');
   if(date){date.disabled=disabled;if(date.ownerDocument.activeElement!==date)date.value=countdownDateValue(p.date);}
   syncSettingsSelect(root,'countdown-preset',p.preset,countdownPresets(),disabled);
   syncSettingsSelect(root,'countdown-mode',p.mode,modes(),disabled);
+  syncSettingsSelect(root,'countdown-lunar-month',String(p.lunarMonth||1),lunarMonths(),disabled);
+  syncSettingsSelect(root,'countdown-lunar-day',String(p.lunarDay||1),lunarDays(),disabled);
   syncSettingsSelect(root,'countdown-style',p.style||'1',countdownStyles(),disabled);
   syncSettingsSelect(root,'countdown-material',p.material,materials(),disabled);
   syncSettingsColor(root,'countdown-color',p.color,disabled);

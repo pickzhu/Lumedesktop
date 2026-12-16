@@ -15,12 +15,14 @@ inline constexpr std::size_t kMusicPreferencesMaxFontBytes = 128;
 inline constexpr std::uint64_t kMusicPreferencesMaxSafeInteger = 9007199254740991ULL;
 
 struct MusicPreferences {
-    int version = 4;
+    int version = 5;
     std::string mode = "partita";
     std::string effectMode = "none";
     std::string subtitleContentMode = "translation";
     std::string fontFamily;
     std::string animationIntensity = "normal";
+    // The page background mirrors the wallpaper Lume is currently applying.
+    bool followDesktopWallpaper = false;
     std::string lyricsFontColor = "#ffffff";
     std::string lyricsKaraokeFillColor = "#ffffff";
     std::string sonnetLyricsFontColor = "#ffffff";

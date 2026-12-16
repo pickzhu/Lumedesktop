@@ -76,7 +76,8 @@ int main(){
         if(!settingsReady){
           const material=document.querySelector('#weather-material');
           if(!material||material.disabled)return;
-          if(document.querySelector('#weather-city'))throw new Error('City selector must remain hidden');
+          const city=document.querySelector('#weather-city');
+          if(!city||!city.textContent.includes('上海'))throw new Error('City selector must show the saved weather city');
           settingsReady=true;document.querySelector('[data-action="back"]').click();return;
         }
         if(!opened){

@@ -58,6 +58,7 @@ std::vector<IslandReminderNotice> IslandReminderScheduler::Tick(
     std::vector<IslandReminderNotice> notices;
     notices.reserve(MaxNoticesPerTick);
     const bool gap = initialized_ && (tick.nowMs < lastTick_ || tick.nowMs - lastTick_ > MaxTickGapMillis);
+    const auto gapMs = initialized_ && tick.nowMs >= lastTick_ ? tick.nowMs - lastTick_ : 0;
     const auto elapsed = initialized_ && !gap ? tick.nowMs - lastTick_ : 0;
     initialized_ = true; lastTick_ = tick.nowMs;
     const bool present = !tick.locked && tick.idleMs < IdleBreakMillis;
@@ -67,25 +68,58 @@ std::vector<IslandReminderNotice> IslandReminderScheduler::Tick(
             notices.push_back({std::string(name) + "-" + std::to_string(tick.nowMs), std::move(title), std::move(body), kind, std::move(style)});
     };
     if (!waterDay_ || *waterDay_ != tick.localDay) { waterDay_ = tick.localDay; waterCount_ = 0; }
-    const auto intervalDue = [&](Interval& interval, bool enabled, int minutes) {
-        minutes = std::clamp(minutes, 15, 240);
-        const bool restarted = !interval.active || interval.minutes != minutes;
-        interval.active = enabled; interval.minutes = minutes;
-        if (!enabled || !present || gap || restarted) { interval.elapsed = 0; return false; }
-        interval.elapsed += elapsed;
-        if (interval.elapsed < static_cast<std::uint64_t>(minutes) * Minute) return false;
-        interval.elapsed = 0; // one reminder, never replay missed intervals
-        return true;
-    };
-    if (intervalDue(water_, p.waterEnabled, p.waterIntervalMinutes) &&
-        waterCount_ < static_cast<unsigned>(std::clamp(p.waterGoal, 1, 20))) {
-        ++waterCount_;
-        emit(IslandReminderKind::Water, "water", tick.english ? L"Time for some water" : L"该喝点水了",
-            tick.english ? L"Take a moment to stay hydrated." : L"忙碌时，也记得补充水分。");
+    // Water keeps its own wall-clock hour: idle time and locking the screen do
+    // not restart it, and they do not count as a break either. An idle desk
+    // still gets the reminder; a locked screen holds it until the user returns.
+    const auto waterMinutes = std::clamp(p.waterIntervalMinutes, 15, 240);
+    if (!p.waterEnabled) {
+        water_ = Interval{};
+    } else {
+        if (!water_.active || water_.minutes != waterMinutes) {
+            water_ = Interval{true, waterMinutes, 0};
+        }
+        if (!gap) water_.elapsed += elapsed;
+        if (water_.elapsed >= static_cast<std::uint64_t>(waterMinutes) * Minute && !tick.locked) {
+            water_.elapsed = 0; // one reminder, never replay missed hours
+            if (waterCount_ < static_cast<unsigned>(std::clamp(p.waterGoal, 1, 20))) {
+                ++waterCount_;
+                emit(IslandReminderKind::Water, "water", tick.english ? L"Time for some water" : L"该喝点水了",
+                    tick.english ? L"Take a moment to stay hydrated." : L"忙碌时，也记得补充水分。");
+            }
+        }
     }
-    if (intervalDue(stand_, p.standEnabled, p.standIntervalMinutes))
-        emit(IslandReminderKind::Stand, "stand", tick.english ? L"Time to take a break" : L"起来活动一下吧",
-            tick.english ? L"Stand up and stretch for a moment." : L"起身走走，舒展一下。");
+    // Sitting is different: only a real break restarts it. A lock of at least
+    // ten minutes (or a sleep/resume gap that long) starts the hour over; a
+    // shorter lock only pauses. Without any lock it still reminds every hour.
+    bool justUnlocked = false;
+    if (tick.locked) {
+        if (!standLocked_) { standLocked_ = true; standLockStartMs_ = tick.nowMs; }
+    } else if (standLocked_) {
+        standLocked_ = false;
+        justUnlocked = true;
+        if (tick.nowMs >= standLockStartMs_ && tick.nowMs - standLockStartMs_ >= RestBreakMillis)
+            stand_.elapsed = 0;
+    }
+    const auto standMinutes = std::clamp(p.standIntervalMinutes, 15, 240);
+    if (!p.standEnabled) {
+        stand_ = Interval{};
+    } else {
+        if (!stand_.active || stand_.minutes != standMinutes) {
+            stand_ = Interval{true, standMinutes, 0};
+        }
+        if (tick.locked || justUnlocked) {
+            // Locked time and the tick that unlocks are not sitting time.
+        } else if (gap) {
+            if (gapMs >= RestBreakMillis) stand_.elapsed = 0; // slept or closed the lid: a break
+        } else {
+            stand_.elapsed += elapsed;
+            if (stand_.elapsed >= static_cast<std::uint64_t>(standMinutes) * Minute) {
+                stand_.elapsed = 0;
+                emit(IslandReminderKind::Stand, "stand", tick.english ? L"Time to take a break" : L"起来活动一下吧",
+                    tick.english ? L"Stand up and stretch for a moment." : L"起身走走，舒展一下。");
+            }
+        }
+    }
 
     const int bedtime = TimeOfDay(p.sleepTime);
     const auto sleepKey = p.sleepTime + "/" + std::to_string(p.sleepLeadMinutes);
@@ -99,13 +133,22 @@ std::vector<IslandReminderNotice> IslandReminderScheduler::Tick(
         const auto minute = tick.localDay * 1440 + tick.minuteOfDay;
         const int before = bedtime - p.sleepLeadMinutes;
         const int trigger = (before + 1440) % 1440;
-        const auto triggerAt = tick.localDay * 1440 + trigger;
-        const auto bedDay = tick.localDay + (before < 0 ? 1 : 0);
-        const bool armed = sleepMinute_.has_value() && sleepSettings_ == sleepKey;
-        const bool crossed = armed ? *sleepMinute_ < triggerAt && minute >= triggerAt &&
-            minute - *sleepMinute_ <= 2 : minute == triggerAt;
-        if (present && !gap && crossed && (!sleepBedDay_ || *sleepBedDay_ != bedDay)) {
-            sleepBedDay_ = bedDay;
+        // A bedtime reminder stays valid for a short while after its minute:
+        // being away at exactly that minute used to lose it for the whole day.
+        constexpr int SleepGraceMinutes = 30;
+        std::optional<std::int64_t> dueDay;
+        for (const auto day : {tick.localDay - 1, tick.localDay, tick.localDay + 1}) {
+            const auto triggerAt = day * 1440 + trigger;
+            const auto since = minute - triggerAt;
+            if (since < 0 || since > SleepGraceMinutes) continue;
+            const auto bedDay = day + (before < 0 ? 1 : 0);
+            if (sleepBedDay_ && *sleepBedDay_ == bedDay) continue;
+            dueDay = bedDay; break;
+        }
+        // Idle means "sitting here without touching the mouse", not "away":
+        // a bedtime reminder must still appear while a video is playing.
+        if (!tick.locked && dueDay) {
+            sleepBedDay_ = *dueDay;
             emit(IslandReminderKind::Sleep, "sleep", tick.english ? L"Time to wind down" : L"准备休息吧",
                 tick.english ? L"Your bedtime is " + std::wstring(p.sleepTime.begin(), p.sleepTime.end()) + L". Give yourself time to relax."
                     : L"设定的就寝时间是 " + std::wstring(p.sleepTime.begin(), p.sleepTime.end()) + L"，慢慢结束今天吧。");

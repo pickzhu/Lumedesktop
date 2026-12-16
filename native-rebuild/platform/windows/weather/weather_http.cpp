@@ -74,6 +74,8 @@ std::optional<Url> ParseUrl(std::string_view input, bool loopback) {
             if (!std::all_of(slug.begin(), slug.end(),
                 [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-'; })) return {};
         }
+    } else if (url.host == L"api.open-meteo.com") {
+        if (path != L"/v1/forecast") return {};
     } else if (!((url.host == L"api.ip.sb" && path == L"/geoip") ||
         (url.host == L"ipinfo.io" && path == L"/json") ||
         (url.host == L"api-bdc.io" && path == L"/data/reverse-geocode-client") ||

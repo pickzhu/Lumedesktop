@@ -26,6 +26,8 @@ struct Preferences {
     std::vector<std::string> gamePrograms;
     std::string uiTheme = "dark-violet";
     bool updateReminders = true;
+    // Diagnostic verbosity kept in the user's settings: off/error/warn/info/debug.
+    std::string logLevel = "info";
 };
 enum class ReadStatus { Missing, Loaded, Failed };
 struct FileRead {
@@ -123,6 +125,7 @@ public:
     bool SetBalancedMode(bool enabled);
     bool SetAutostart(bool enabled);
     bool SetUpdateReminders(bool enabled);
+    bool SetLogLevel(const std::string& level);
     bool SetWallpaperDirectory(const std::string& directory);
     bool BeginCheck();
     void FinishCheck(const ManifestResult& result);

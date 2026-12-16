@@ -36,17 +36,17 @@ function fontBytes(value) {
   return bytes;
 }
 function validMusicPreferences(value) {
-  const expected = value?.version === 1 ? KEYS : value?.version === 2 ? [...KEYS, "sonnetColors"] : value?.version === 3 ? [...KEYS, "sonnetColors", "effectMode"] : [...KEYS, "sonnetColors", "effectMode", "subtitleContentMode"];
-  if (![1, 2, 3, 4].includes(value?.version) || !exact(value, expected)) return false;
-  return MODES.includes(value.mode) && typeof value.fontFamily === "string" && fontBytes(value.fontFamily) <= 128 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value.fontFamily) && ["calm", "normal", "chaotic"].includes(value.animationIntensity) && color(value.lyricsFontColor) && color(value.lyricsKaraokeFillColor) && (value.version === 1 || exact(value.sonnetColors, SONNET_COLOR_KEYS) && SONNET_COLOR_KEYS.every((key) => color(value.sonnetColors[key]))) && (value.version < 3 || EFFECTS.includes(value.effectMode)) && (value.version !== 4 || SUBTITLE_CONTENT_MODES.includes(value.subtitleContentMode));
+  const expected = value?.version === 1 ? KEYS : value?.version === 2 ? [...KEYS, "sonnetColors"] : value?.version === 3 ? [...KEYS, "sonnetColors", "effectMode"] : value?.version === 4 ? [...KEYS, "sonnetColors", "effectMode", "subtitleContentMode"] : [...KEYS, "sonnetColors", "effectMode", "subtitleContentMode", "followDesktopWallpaper"];
+  if (![1, 2, 3, 4, 5].includes(value?.version) || !exact(value, expected)) return false;
+  return MODES.includes(value.mode) && typeof value.fontFamily === "string" && fontBytes(value.fontFamily) <= 128 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value.fontFamily) && ["calm", "normal", "chaotic"].includes(value.animationIntensity) && color(value.lyricsFontColor) && color(value.lyricsKaraokeFillColor) && (value.version === 1 || exact(value.sonnetColors, SONNET_COLOR_KEYS) && SONNET_COLOR_KEYS.every((key) => color(value.sonnetColors[key]))) && (value.version < 3 || EFFECTS.includes(value.effectMode)) && (value.version < 4 || SUBTITLE_CONTENT_MODES.includes(value.subtitleContentMode)) && (value.version < 5 || typeof value.followDesktopWallpaper === "boolean");
 }
 function sameMusicPreferences(a, b) {
-  return !!a && !!b && KEYS.every((key) => a[key] === b[key]) && a.effectMode === b.effectMode && a.subtitleContentMode === b.subtitleContentMode && SONNET_COLOR_KEYS.every((key) => a.sonnetColors?.[key] === b.sonnetColors?.[key]);
+  return !!a && !!b && KEYS.every((key) => a[key] === b[key]) && a.effectMode === b.effectMode && a.subtitleContentMode === b.subtitleContentMode && a.followDesktopWallpaper === b.followDesktopWallpaper && SONNET_COLOR_KEYS.every((key) => a.sonnetColors?.[key] === b.sonnetColors?.[key]);
 }
 function musicPreferenceSnapshot(previous, value) {
   if (value === void 0) return previous;
   if (!validMusicPreferences(value)) throw new TypeError("Invalid music preferences");
-  const normalized = value.version === 1 ? { ...value, version: 4, sonnetColors: DEFAULT_SONNET_COLORS, effectMode: "none", subtitleContentMode: "translation" } : value.version === 2 ? { ...value, version: 4, effectMode: "none", subtitleContentMode: "translation" } : value.version === 3 ? { ...value, version: 4, subtitleContentMode: "translation" } : value;
+  const normalized = value.version === 1 ? { ...value, version: 5, sonnetColors: DEFAULT_SONNET_COLORS, effectMode: "none", subtitleContentMode: "translation", followDesktopWallpaper: false } : value.version === 2 ? { ...value, version: 5, effectMode: "none", subtitleContentMode: "translation", followDesktopWallpaper: false } : value.version === 3 ? { ...value, version: 5, subtitleContentMode: "translation", followDesktopWallpaper: false } : value;
   if (sameMusicPreferences(previous, normalized)) return previous;
   return Object.freeze({ ...normalized, sonnetColors: Object.freeze({ ...normalized.sonnetColors }) });
 }

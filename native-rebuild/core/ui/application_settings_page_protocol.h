@@ -6,7 +6,8 @@
 namespace lume::ui {
 enum class ApplicationSettingsAction {
     Snapshot, Language, UiTheme, BalancedMode, Autostart, UpdateReminders, CheckUpdate, DownloadUpdate, InstallUpdate,
-    ChooseWallpaperDirectory, SetWallpaperDirectory, ChooseDataDirectory, InterfaceScale, PreviewInterfaceScale, ChooseGame, RemoveGame
+    ChooseWallpaperDirectory, SetWallpaperDirectory, ChooseDataDirectory, InterfaceScale, PreviewInterfaceScale, ChooseGame, RemoveGame,
+    LogLevel
 };
 struct ApplicationSettingsPageCommand {
     ApplicationSettingsAction action = ApplicationSettingsAction::Snapshot;
@@ -17,6 +18,7 @@ struct ApplicationSettingsPageCommand {
     int scalePercent = 75;
     unsigned gameIndex = 0;
     std::string uiTheme{};
+    std::string logLevel{};
 };
 std::optional<ApplicationSettingsPageCommand> ParseApplicationSettingsPageJson(
     std::wstring_view json) noexcept;

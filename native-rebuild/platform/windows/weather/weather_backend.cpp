@@ -264,8 +264,13 @@ public:
           provider_(transport_, clock_, local_) {
         if (const auto raw = Read(WeatherCacheKind::Provider)) provider_.RestoreCache(*raw);
     }
-    std::optional<Snapshot> Load(std::string_view city) override {
+    std::optional<Snapshot> Load(std::string_view city) override { return Load(city, {}); }
+    WeatherFetch Fetch(std::string_view city, const Cancellation& cancel) override { return Fetch(city, {}, cancel); }
+    std::optional<Snapshot> Load(std::string_view city, const std::optional<Location>& place) override {
         if (!ValidCity(city)) return {};
+        // A hand-entered place can move between saves; its coordinates are the
+        // identity, so a display cache from another place must not be reused.
+        if (city == CustomCityId && place) return {};
         const auto text = Read(WeatherCacheKind::Display);
         if (!text) return {};
         auto snapshot = DecodeCache(*text, city, clock_());
@@ -275,8 +280,10 @@ public:
         }
         return snapshot;
     }
-    WeatherFetch Fetch(std::string_view city, const Cancellation& cancel) override {
+    WeatherFetch Fetch(std::string_view city, const std::optional<Location>& place,
+        const Cancellation& cancel) override {
         if (cancel.Cancelled()) return {{{}, ProviderError::Cancelled, 0}, false};
+        location_.SetCustom(place);
         const auto position = location_.Resolve(city, cancel);
         if (!position.location) {
             if (position.error == ProviderError::Cancelled)

@@ -44,7 +44,7 @@ struct Harness {
     void Responses() {
         replies = {{200, Json{{"city", u8"蘇州市"}, {"latitude", Shanghai.latitude},
             {"longitude", Shanghai.longitude}, {"timezone", "Asia/Shanghai"}}.dump(), {}, {}, {}},
-            {}, {200, MetBody().dump(), {}, {}, {}}};
+            {}, {200, OpenMeteoBody().dump(), {}, {}, {}}};
     }
 };
 void LivePathAndPersistence() {
@@ -53,7 +53,7 @@ void LivePathAndPersistence() {
     Expect(backend != nullptr, "native backend created");
     Expect(!backend->Load("auto"), "empty cache has no artificial display");
     const auto first = backend->Fetch("auto", h.cancel);
-    Expect(first.result.snapshot && first.result.snapshot->source == Source::MetNorway &&
+    Expect(first.result.snapshot && first.result.snapshot->source == Source::OpenMeteo &&
         first.result.snapshot->cityName == u8"苏州市" && first.result.snapshot->location.name == u8"苏州市" &&
         h.requests == 3 && !first.cacheWriteFailed, "IP location to real provider parsing and Simplified Chinese output");
     Expect(h.saved.size() == 3 && h.saved.count(WeatherCacheKind::Location),
@@ -68,7 +68,7 @@ void LivePathAndPersistence() {
     h.replies = {{200, Json{{"city", u8"蘇州市"}, {"latitude", Shanghai.latitude},
         {"longitude", Shanghai.longitude}, {"timezone", "Asia/Shanghai"}}.dump(), {}, {}, {}}, {}, {}};
     const auto next = restored->Fetch("auto", h.cancel);
-    Expect(next.result.snapshot && h.requests == 5, "raw MET cache restores across backend lifetime without another forecast request");
+    Expect(next.result.snapshot && h.requests == 5, "raw forecast cache restores across backend lifetime without another forecast request");
     h.now += Day + 1;
     Expect(!restored->Load("auto"), "expired display never restored");
 }
@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         const auto& snapshot = *live.result.snapshot;
-        std::cout << "automatic weather source=" << (snapshot.source == Source::Qweather ? "qweather" : "met-norway")
+        std::cout << "automatic weather source=" << (snapshot.source == Source::Qweather ? "qweather" : snapshot.source == Source::OpenMeteo ? "open-meteo" : "met-norway")
             << " city=" << snapshot.cityName << " temperature=" << snapshot.temperature
             << " sourceUpdatedAt=" << snapshot.sourceUpdatedAt << " fetchedAt=" << snapshot.updatedAt
             << " hours=" << snapshot.hourly.size() << " days=" << snapshot.forecast.size() << '\n';

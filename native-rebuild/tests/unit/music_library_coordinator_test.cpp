@@ -41,9 +41,11 @@ struct Fixture {
     explicit Fixture(bool available = true) : coordinator(available,
         {
             [this](bool visible) { operations.push_back(visible ? "visible" : "hidden"); },
-            [this](std::size_t offset, std::size_t limit) {
-                operations.push_back("page:" + std::to_string(offset) + ":" + std::to_string(limit)); return accepted;
+            [this](std::size_t offset, std::size_t limit, std::string account) {
+                operations.push_back("page:" + std::to_string(offset) + ":" + std::to_string(limit) +
+                    (account.empty() ? "" : ":" + account)); return accepted;
             },
+            [this] { operations.push_back("revalidate"); return accepted; },
             [this](std::string id) { operations.push_back("remove:" + id); return accepted; },
             [this](std::string id, Action action) {
                 operations.push_back("request:" + id + ":" + std::to_string(static_cast<int>(action))); return accepted;
@@ -82,6 +84,15 @@ void CommandOwnershipAndFailure() {
         "request:track:" + std::to_string(static_cast<int>(Action::InsertNext))},
         "page, visibility and authorized playback requests retain their exact worker arguments");
     Expect(f.messages.empty(), "accepted asynchronous commands do not invent a success ACK");
+
+    command.action = "page"; command.account = "nas"; f.coordinator.Command(command);
+    Expect(f.operations.back() == "page:90:2:nas",
+        "a page request forwards its account so one account's own slice is shown");
+    command.account.clear();
+
+    command.action = "revalidate"; f.coordinator.Command(command);
+    Expect(f.operations.back() == "revalidate",
+        "a revalidate request reaches the library so a late mount becomes playable");
 
     f.accepted = false; f.coordinator.Command(command);
     Expect(f.messages.size() == 1 && f.messages.back()["error"] == "busy" && f.messages.back()["revision"] == 1,

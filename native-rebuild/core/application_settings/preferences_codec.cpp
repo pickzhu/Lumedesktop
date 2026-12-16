@@ -10,27 +10,38 @@ DecodedPreferences DecodePreferences(std::string_view bytes) noexcept {
         if (!json.contains("version") || !json["version"].is_number_integer())
             return {{}, "preferences-invalid"};
         // Version 3 adds interfaceScale, version 4 adds the interface theme,
-        // and version 5 adds the user-controlled update reminder preference.
+        // version 5 adds the user-controlled update reminder preference, and
+        // version 6 adds the diagnostic log level.
         if (json["version"] != 1 && json["version"] != 2 && json["version"] != 3 &&
-            json["version"] != 4 && json["version"] != 5)
+            json["version"] != 4 && json["version"] != 5 && json["version"] != 6)
             return {{}, "preferences-version"};
         const bool hasDirectory = json.contains("wallpaperDirectory");
         const bool hasScale = json.contains("interfaceScale");
         const bool hasTheme = json.contains("uiTheme");
         const bool hasUpdateReminders = json.contains("updateReminders");
+        const bool hasLogLevel = json.contains("logLevel");
         if ((json["version"] >= 3 && (!hasScale || !hasDirectory)) ||
             (json["version"] < 3 && hasScale) || (json["version"] >= 4 && !hasTheme) ||
             (json["version"] < 4 && hasTheme) || (json["version"] == 5 && !hasUpdateReminders) ||
-            (json["version"] < 5 && hasUpdateReminders)) return {{}, "preferences-invalid"};
+            (json["version"] < 5 && hasUpdateReminders) || (json["version"] == 6 && !hasLogLevel) ||
+            (json["version"] < 6 && hasLogLevel)) return {{}, "preferences-invalid"};
         const bool hasGames=json.contains("gamePrograms");
         if (json.size() != 4u + (hasGames ? 1u : 0u) + (hasDirectory ? 1u : 0u) + (hasScale ? 1u : 0u) +
-                (hasTheme ? 1u : 0u) + (hasUpdateReminders ? 1u : 0u) || !json.at("language").is_string() ||
+                (hasTheme ? 1u : 0u) + (hasUpdateReminders ? 1u : 0u) + (hasLogLevel ? 1u : 0u) ||
+            !json.at("language").is_string() ||
             !json.at("balancedMode").is_boolean() || !json.at("autostart").is_boolean())
             return {{}, "preferences-invalid"};
         Preferences preferences;
         preferences.language = json["language"].get<std::string>();
         preferences.balancedMode = json["balancedMode"].get<bool>();
         preferences.autostart = json["autostart"].get<bool>();
+        if (hasLogLevel) {
+            if (!json.at("logLevel").is_string()) return {{}, "preferences-invalid"};
+            preferences.logLevel = json.at("logLevel").get<std::string>();
+            if (preferences.logLevel != "off" && preferences.logLevel != "error" &&
+                preferences.logLevel != "warn" && preferences.logLevel != "info" &&
+                preferences.logLevel != "debug") return {{}, "preferences-invalid"};
+        }
         if (hasUpdateReminders) {
             if (!json.at("updateReminders").is_boolean()) return {{}, "preferences-invalid"};
             preferences.updateReminders = json.at("updateReminders").get<bool>();
@@ -72,10 +83,11 @@ DecodedPreferences DecodePreferences(std::string_view bytes) noexcept {
     } catch (...) { return {{}, "preferences-invalid"}; }
 }
 std::string EncodePreferences(const Preferences& preferences) {
-    auto json=nlohmann::json{{"version", 5}, {"language", preferences.language},
+    auto json=nlohmann::json{{"version", 6}, {"language", preferences.language},
         {"balancedMode", preferences.balancedMode}, {"autostart", preferences.autostart},
         {"wallpaperDirectory", preferences.wallpaperDirectory}, {"interfaceScale", preferences.interfaceScale},
-        {"uiTheme", preferences.uiTheme}, {"updateReminders", preferences.updateReminders}};
+        {"uiTheme", preferences.uiTheme}, {"updateReminders", preferences.updateReminders},
+        {"logLevel", preferences.logLevel}};
     if (!preferences.gamePrograms.empty()) json["gamePrograms"]=preferences.gamePrograms;
     return json.dump();
 }
@@ -84,6 +96,7 @@ std::wstring SerializeSnapshot(const Snapshot& state) {
         {"revision", state.revision}, {"language", state.preferences.language},
         {"balancedMode", state.preferences.balancedMode}, {"autostart", state.preferences.autostart},
         {"updateReminders", state.preferences.updateReminders},
+        {"logLevel", state.preferences.logLevel},
         {"interfaceScale", state.preferences.interfaceScale}, {"gamePrograms", state.preferences.gamePrograms},
         {"uiTheme", state.preferences.uiTheme},
         {"dataDirectory", state.dataDirectory}, {"wallpaperDirectory", state.wallpaperDirectory},

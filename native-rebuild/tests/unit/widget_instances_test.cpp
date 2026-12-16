@@ -91,6 +91,15 @@ int main() {
         Expect(reply && Has(*reply, L"\"material\":\"frosted-glass\"") && Has(*reply, L"\"instance\":2"), "a page command changes the selected widget");
         Expect(f.group.Selected().Snapshot().frosted && !f.group->Snapshot().frosted, "and leaves the other one as it was");
 
+        // A command that carries the page's own data (the weather's searched
+        // address) must reach the widget the page shows, not the first one,
+        // and its reply keeps the page on that widget.
+        auto found = f.group.ApplySelected([&](auto& session) {
+            return std::optional<std::wstring>(session.Handle() == other ? L"{\"ok\":true}" : L"{\"ok\":false}");
+        });
+        Expect(found && Has(*found, L"\"ok\":true") && Has(*found, L"\"instance\":2,\"instances\":2}"),
+               "a selected-only command reaches the second widget and its reply names it");
+
         // A native menu acts on the widget it was opened on, whichever the page shows.
         reply = f.group.HandlePage(PageCommand::AlmanacFrostedGlass, first);
         Expect(reply && f.group->Snapshot().frosted && Has(*reply, L"\"instance\":2,\"instances\":2}"),

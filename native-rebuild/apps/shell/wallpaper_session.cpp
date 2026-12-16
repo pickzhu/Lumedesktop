@@ -180,7 +180,10 @@ struct WallpaperSession::Impl {
     Json latestProgress;
     bool notifyPending=false,fullNotification=false;
     std::unique_ptr<MpvProcessController> controller;
-    WallpaperMediaServer media;
+    // The music page mirrors the running wallpaper by playing this very lease,
+    // so the lease server has to answer CORS for the app origin (a crossOrigin
+    // media element refuses a stream without it).
+    WallpaperMediaServer media{"https://lume.local"};
     LocalSettingsFileStore files;
     lume::wallpaper::PlaybackPreferencesStore preferencesStore{files};
     lume::wallpaper::PlaybackPreferences preferences;
@@ -221,6 +224,11 @@ struct WallpaperSession::Impl {
     // independently continues its normal per-display coverage checks.
     static constexpr ULONGLONG GameLeaseMs=8000;
     std::atomic<ULONGLONG> gameIdleUntil{0};
+    // Latest reading pushed from the weather worker. Poll() is the only place
+    // that touches playback state, so these stay plain atomics.
+    std::atomic<int> weatherCode{-1};
+    std::atomic<bool> weatherDay{true};
+    std::atomic<bool> weatherPending{false};
     bool GameIdle() const {return GetTickCount64()<gameIdleUntil.load();}
     bool ForegroundApplicationActive() {
         if(options.verification)
@@ -564,7 +572,8 @@ struct WallpaperSession::Impl {
             {"status",networkBusy?"busy":"idle"},{"error",error},{"loadStatus",loadStatus},
             {"playerAvailable",playerAvailable},{"catalogStatus",catalogStatus},{"catalogError",catalogError},
             {"displays",std::move(screens)},{"download",download},
-            {"pauseFullscreen",preferences.pauseFullscreen}};
+            {"pauseFullscreen",preferences.pauseFullscreen},{"weatherFollow",preferences.weatherFollow},
+            {"weatherDefault",preferences.weatherDefault}};
         if(catalogDirty){update["catalog"]=std::move(items);catalogDirty=false;}
         if(libraryDirty){update["library"]=std::move(local);libraryDirty=false;}
         if(complete||!snapshot.contains("likedIds"))update["likedIds"]=Json::array();
@@ -604,9 +613,7 @@ struct WallpaperSession::Impl {
             }
         }
         const auto monitor=std::find_if(displays.begin(),displays.end(),[&](const auto& d){return d.id==pref.display;});
-        const bool foregroundVideo=balancedMode&&entry->item.kind==lume::wallpaper::MediaKind::Video&&
-            ForegroundApplicationActive();
-        const bool autoPause=GameIdle()||Inactive()||foregroundVideo||((balancedMode||preferences.pauseFullscreen)&&
+        const bool autoPause=GameIdle()||Inactive()||((balancedMode||preferences.pauseFullscreen)&&
             monitor!=displays.end()&&Covered(*monitor));
         const auto previousPlayer=controller->PlayerIdentity(pref.display);
         const auto refreshGeneration=gpuRefreshGeneration.load();
@@ -638,10 +645,85 @@ struct WallpaperSession::Impl {
         if(!writable||!preferencesStore.Save(SettingsPath(),next)){error="WALLPAPER_SAVE_FAILED";return false;}
         preferences=next;loadStatus="loaded";error.clear();return true;
     }
+    // Weather-following matching. The official catalog carries no weather
+    // tags and undownloaded entries cannot be played, so only the local
+    // library is searched by English title keywords grouped from WMO codes.
+    static std::string LowerAscii(std::string text) {
+        std::transform(text.begin(),text.end(),text.begin(),[](unsigned char c){
+            return static_cast<char>(std::tolower(c));
+        });
+        return text;
+    }
+    std::string WeatherWallpaper(int code,bool day) const {
+        static const std::vector<std::string> snow{"snow","winter","frost","ice","blizzard","雪","冬","冰"};
+        static const std::vector<std::string> rain{"rain","storm","thunder","lightning","drizzle","monsoon","umbrella","雨","雷","暴风"};
+        static const std::vector<std::string> fog{"fog","mist","haze","smog","雾","霾"};
+        static const std::vector<std::string> cloud{"cloud","overcast","gloomy","grey","gray","云","阴天"};
+        static const std::vector<std::string> clear{"sun","sunny","sunrise","sunset","sky","summer","blue","晴","日出","日落","蓝天","阳光"};
+        static const std::vector<std::string> night{"night","moon","star","galaxy","aurora","nebula","milky","dark","夜","月","星","银河"};
+        const std::vector<std::string>* group=nullptr;
+        if(code==0)group=&clear;
+        else if(code>=1&&code<=3)group=&cloud;
+        else if(code==45||code==48)group=&fog;
+        else if((code>=51&&code<=67)||(code>=80&&code<=82)||code>=95)group=&rain;
+        else if((code>=71&&code<=77)||code==85||code==86)group=&snow;
+        const auto has=[&](const lume::wallpaper::LibraryEntry& entry,const std::vector<std::string>& keys){
+            const auto title=LowerAscii(entry.item.title);
+            return std::any_of(keys.begin(),keys.end(),[&](const auto& key){
+                return title.find(key)!=std::string::npos;
+            });
+        };
+        const auto& entries=library.Items();
+        if(group) {
+            if(!day)for(const auto& entry:entries)if(has(entry,*group)&&has(entry,night))return entry.item.id;
+            for(const auto& entry:entries)if(has(entry,*group))return entry.item.id;
+        }
+        if(!day)for(const auto& entry:entries)if(has(entry,night))return entry.item.id;
+        if(!preferences.weatherDefault.empty()&&library.Find(preferences.weatherDefault))
+            return preferences.weatherDefault;
+        return {};
+    }
+    void ApplyWeather() {
+        if(!preferences.weatherFollow)return;
+        const int code=weatherCode.load();
+        if(code<0||code>99)return;
+        if(!weatherPending.exchange(false))return;
+        const bool day=weatherDay.load();
+        const auto id=WeatherWallpaper(code,day);
+        if(id.empty()||!library.Find(id))return;
+        std::vector<std::uint64_t> targets;
+        for(const auto& pref:preferences.displays)targets.push_back(pref.display);
+        if(targets.empty())return;
+        bool same=true;
+        for(const auto display:targets) {
+            const auto pref=std::find_if(preferences.displays.begin(),preferences.displays.end(),
+                [&](const auto& item){return item.display==display;});
+            if(pref==preferences.displays.end()||pref->wallpaperId!=id){same=false;break;}
+        }
+        if(same)return;
+        diag::Log("wallpaper","weather "+std::to_string(code)+(day?" day":" night")+" selects "+id);
+        ApplyOnDisplays(id,targets);
+    }
     void Control(const ui::WallpaperPageCommand& command) {
         error.clear();
         if(command.action==Action::PauseFullscreen) {
             auto next=preferences;next.pauseFullscreen=command.flag;Save(next);Poll();return;
+        }
+        if(command.action==Action::WeatherFollow) {
+            auto next=preferences;next.weatherFollow=command.flag;
+            if(command.flag&&next.weatherDefault.empty()) {
+                // The wallpaper on screen when the option is switched on becomes
+                // the fallback for weather the library cannot match.
+                for(const auto& pref:next.displays)
+                    if(library.Find(pref.wallpaperId)){next.weatherDefault=pref.wallpaperId;break;}
+                if(next.weatherDefault.empty()&&!library.Items().empty())
+                    next.weatherDefault=library.Items().front().item.id;
+            }
+            if(Save(next)) {
+                diag::Log("wallpaper",std::string("weather follow ")+(command.flag?"enabled":"disabled"));
+                weatherPending=command.flag;
+            }
+            Poll();Publish();return;
         }
         if(command.action==Action::StopAll) {
             pendingApplyTargets.clear();
@@ -942,9 +1024,9 @@ struct WallpaperSession::Impl {
         }
     }
     void Poll() {
+        ApplyWeather();
         const auto now=GetTickCount64();
         const bool gaming=GameIdle();
-        const bool foregroundApplication=balancedMode&&ForegroundApplicationActive();
         const bool inactive=gaming||Inactive();
         const auto generation=resumeGeneration.load();
         const bool resumed=generation!=observedResumeGeneration;
@@ -967,17 +1049,16 @@ struct WallpaperSession::Impl {
             const auto display=std::find_if(displays.begin(),displays.end(),[&](const auto& d){return d.id==pref.display;});
             if(display==displays.end())continue;
             const auto entry=library.Find(pref.wallpaperId);
-            const bool foregroundVideo=foregroundApplication&&entry&&entry->item.kind==lume::wallpaper::MediaKind::Video;
-            const bool shouldPause=inactive||foregroundVideo||((balancedMode||preferences.pauseFullscreen)&&Covered(*display));
+            const bool shouldPause=inactive||((balancedMode||preferences.pauseFullscreen)&&Covered(*display));
             auto& pausedSince=systemPausedSince[pref.display];
             if(shouldPause){if(!pausedSince)pausedSince=now;}else pausedSince=0;
-            if(shouldPause&&pausedSince&&now-pausedSince>=Interval((gaming||foregroundVideo) ? 2000 : ParkAfterMs)&&entry&&
+            if(shouldPause&&pausedSince&&now-pausedSince>=Interval(gaming ? 2000 : ParkAfterMs)&&entry&&
                 entry->item.kind==lume::wallpaper::MediaKind::Video){
                 // Keep the saved wallpaper and Windows static still, but release
                 // the video decoder and process while another app is foreground.
                 if(parked.insert(pref.display).second){
                     controller->Stop(pref.display);healthySince.erase(pref.display);errors[pref.display].clear();changed=true;
-                    const auto reason=foregroundVideo?"external application foreground":gaming?"balanced game policy":"desktop covered or inactive";
+                    const auto reason=gaming?"balanced game policy":"desktop covered or inactive";
                     diag::Log("wallpaper","display "+std::to_string(pref.display)+" player parked: "+reason);
                 }
                 if(!pref.paused)automaticPause.insert(pref.display);else automaticPause.erase(pref.display);
@@ -1341,6 +1422,13 @@ void WallpaperSession::SetGameIdle(bool idle){
     const auto now=GetTickCount64();
     const auto until=impl_->gameIdleUntil.exchange(idle ? now+Impl::GameLeaseMs : 0);
     if ((until>now)!=idle && impl_->wake) SetEvent(impl_->wake);
+}
+void WallpaperSession::SetWeather(int code,bool isDay){
+    if(code<0||code>99)return;
+    const bool changed=code!=impl_->weatherCode.load()||isDay!=impl_->weatherDay.load();
+    impl_->weatherCode=code;impl_->weatherDay=isDay;
+    if(changed)impl_->weatherPending=true;
+    if(changed&&impl_->wake)SetEvent(impl_->wake);
 }
 bool WallpaperSession::SetBalancedMode(bool enabled){return impl_->SetBalancedMode(enabled);}
 void WallpaperSession::HandlePage(const ui::WallpaperPageCommand& command,HWND owner) {

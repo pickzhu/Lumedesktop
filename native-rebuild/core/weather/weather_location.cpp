@@ -138,6 +138,10 @@ WeatherLocation::WeatherLocation(HttpTransport t, Clock c, LocalTime l, PlaceNor
 void WeatherLocation::Invalidate() {
     validUntil_ = 0;
 }
+void WeatherLocation::SetCustom(std::optional<Location> place) {
+    custom_ = std::move(place);
+    if (custom_ && !ValidPlace(*custom_)) custom_.reset();
+}
 void WeatherLocation::Restore() {
     if (restored_) return;
     restored_ = true;
@@ -195,6 +199,11 @@ void WeatherLocation::Persist() {
 LocationResult WeatherLocation::Resolve(std::string_view city, const Cancellation& cancel) {
     if (cancel.Cancelled()) return {{}, ProviderError::Cancelled};
     if (!ValidCity(city)) return {{}, ProviderError::InvalidLocation};
+    // A hand-entered place needs no device or network lookup.
+    if (city == CustomCityId) {
+        if (custom_ && ValidPlace(*custom_)) return {custom_, ProviderError::None};
+        return {{}, ProviderError::InvalidLocation};
+    }
     if (city != "auto") return {NamedLocation(city), ProviderError::None};
     Restore();
     const auto now = clock_();

@@ -86,7 +86,6 @@ export const widgets = [
     id: "notes",
     title: "便签",
     description: "双击桌面便签直接编辑，在设置中统一管理笔记。",
-    hidden: true,
   },
   {
     id: "organizer",

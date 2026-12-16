@@ -17,10 +17,12 @@ bool DecodePreferences(const std::string& text,Preferences& out){
             return true;
         });
         Preferences p;
-        // "style" is absent in files written before the styles existed.
+        // "style" is absent in files written before the styles existed;
+        // "place" only exists for a hand-entered location.
         const bool styled=value.is_object()&&value.contains("style");
-        if(!value.is_object()||value.size()!=(styled?3u:2u)||!value.contains("city")||!value["city"].is_string()||
-            !value.contains("window"))return false;
+        const bool placed=value.is_object()&&value.contains("place");
+        if(!value.is_object()||value.size()!=(2u+(styled?1u:0u)+(placed?1u:0u))||!value.contains("city")||
+            !value["city"].is_string()||!value.contains("window"))return false;
         if(styled){
             if(!value["style"].is_number_integer())return false;
             const auto style=value["style"].get<long long>();
@@ -29,12 +31,42 @@ bool DecodePreferences(const std::string& text,Preferences& out){
         }
         p.city=value["city"].get<std::string>();
         if(!ValidCity(p.city)||!widget::Decode(value["window"].dump(),p.window,WindowLimits))return false;
+        if(placed){
+            if(p.city!=CustomCityId)return false;
+            const auto& place=value["place"];
+            if(!place.is_object()||place.size()!=4)return false;
+            for(const auto& key:{"name","latitude","longitude","timezone"})
+                if(!place.contains(key))return false;
+            if(!place["name"].is_string()||!place["latitude"].is_number()||
+                !place["longitude"].is_number()||!place["timezone"].is_string())return false;
+            for(auto item=place.begin();item!=place.end();++item)
+                if(item.key()!="name"&&item.key()!="latitude"&&item.key()!="longitude"&&
+                    item.key()!="timezone")return false;
+            weather::Location location;
+            location.name=place["name"].get<std::string>();
+            location.latitude=place["latitude"].get<double>();
+            location.longitude=place["longitude"].get<double>();
+            location.timezone=place["timezone"].get<std::string>();
+            if(!ValidPlace(location))return false;
+            p.place=std::move(location);
+        }else if(p.city==CustomCityId)return false;
         out=std::move(p);return true;
     }catch(...){return false;}
 }
 bool EncodePreferences(const Preferences& p,std::string& out){
     std::string window;
     if(!ValidCity(p.city)||p.style<1||p.style>4||!widget::Encode(p.window,window,WindowLimits))return false;
+    if(p.city==CustomCityId){
+        if(!p.place||!ValidPlace(*p.place))return false;
+        try{
+            using Json=nlohmann::json;
+            const Json value{{"city",p.city},{"style",p.style},{"window",Json::parse(window)},
+                {"place",Json{{"name",p.place->name},{"latitude",p.place->latitude},
+                    {"longitude",p.place->longitude},{"timezone",p.place->timezone}}}};
+            out=value.dump();return true;
+        }catch(...){return false;}
+    }
+    if(p.place)return false;
     out="{\"city\":\""+p.city+"\",\"style\":"+std::to_string(p.style)+",\"window\":"+window+"}";return true;
 }
 LoadedPreferences PreferencesStore::Load(const std::string& path)const{

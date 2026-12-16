@@ -8,6 +8,7 @@ const {document,Event}=dom.window,host=document.querySelector('main'),commands=[
 let sent=true,backs=0;
 const bridge={applicationSettings:(action,fields={})=>{commands.push([action,fields]);return sent;},
   account:(action,fields={})=>{commands.push(['account',action,fields]);return sent;},
+  logPage:(fields={})=>{commands.push(['log-page',fields]);return sent;},
   diagnosticReport:(action,note='')=>{commands.push(['diagnostic-report',action,note]);return sent;},send:()=>true};
 const titlebar=mountTitlebar(document.querySelector('header'),bridge,()=>{});
 const controller=mountApplicationSettings(host,{bridge,onBack:()=>backs++,onLanguage:language=>{
@@ -25,9 +26,9 @@ const change=(selector,value)=>{
 try {
   controller.show();
   assert.deepEqual([...host.querySelectorAll('button[data-settings-section] svg')].map(e=>e.dataset.icon),
-    ['sliders','user-gear','message-exclamation','circle-info'],'开机启动并入通用页，保留问题反馈入口');
+    ['sliders','file-lines','message-exclamation','circle-info'],'开机启动并入通用页，日志与问题反馈入口保留');
   assert.deepEqual([...host.querySelectorAll('button[data-settings-section]')].map(e=>e.dataset.settingsSection),
-    ['general','user','support','about'],'开机启动不再占用独立导航项');
+    ['general','logs','support','about'],'开机启动不再占用独立导航项');
   assert.equal(host.firstElementChild.dataset.settingsSection,'general');
   assert.equal(find('[data-setting="balancedMode"]').checked,true);
   assert.equal(find('[data-setting="balancedMode"]').disabled,true,'初次确认前不允许保存');
@@ -131,7 +132,28 @@ try {
   assert.equal(supportDocument.href,'https://www.lumedesktop.com/bugs.html');
   supportDocument.click();
   assert.deepEqual(commands.at(-1),['diagnostic-report','open-help','']);
+  controller.show('logs');
+  assert.equal(find('[data-settings-heading]').textContent,'日志');
+  assert.deepEqual(commands.at(-1),['log-page',{before:'',level:'info',module:'',limit:200}],'打开日志页读取最新一页');
+  controller.handleMessage({version:1,type:'log-page',before:'lume.log|120',hasMore:true,records:[
+    {time:'2026-12-16 21:03:11.203',level:'warn',module:'music',text:'demo event'},
+  ]});
+  assert.equal(host.querySelectorAll('[data-log-list] .application-settings__log-row').length,1);
+  assert.equal(find('[data-log-action="older"]').disabled,false,'有更早记录时可翻页');
+  find('[data-log-action="older"]').click();
+  assert.deepEqual(commands.at(-1),['log-page',{before:'lume.log|120',level:'info',module:'',limit:200}],'翻页沿用宿主游标');
+  assert.equal(find('[data-log-page-count]').textContent,'第 2 页');
+  controller.handleMessage({version:1,type:'log-page',before:'lume.log|10',hasMore:false,records:[]});
+  find('[data-log-action="newer"]').click();
+  assert.deepEqual(commands.at(-1),['log-page',{before:'',level:'info',module:'',limit:200}]);
+  controller.handleMessage({version:1,type:'log-page',before:'lume.log|120',hasMore:true,records:[]});
+  find('[data-log-filter="error"]').click();
+  assert.deepEqual(commands.at(-1),['log-page',{before:'',level:'error',module:'',limit:200}],'级别过滤同时下发宿主');
   controller.show('general');
+  change('[data-setting="logLevel"]','debug');
+  assert.deepEqual(commands.at(-1),['logLevel',{value:'debug'}],'通用页可选择输出日志级别');
+  controller.handleMessage(snapshot(27,{logLevel:'debug'}));
+  assert.equal(find('[data-setting="logLevel"]').value,'debug');
   sent=false;
   change('[data-setting="balancedMode"]',false);
   assert.equal(balanced.checked,true);

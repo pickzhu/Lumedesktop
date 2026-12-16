@@ -1,8 +1,11 @@
 #include "apps/shell/music_provider_account_session.h"
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <vector>
 #include <atomic>
 #include <chrono>
+#include <ctime>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -225,6 +228,90 @@ void RestoreRetry(bool explicitCancel) {
     Require(restored && loads == 2 && writes == 1, "cancelled restore must retry on next snapshot");
     Identity(State(session)["accounts"][0], true);
     Require(State(session).dump().find("restore-native-secret") == std::string::npos, "restore secret leaked");
+}
+void SavedIdentitySkipsFreshCheck() {
+    // A saved profile younger than a day is shown as-is and costs no network call:
+    // the restart path must never wait for a login refresh it does not need.
+    const auto root = std::filesystem::temp_directory_path() /
+        ("lume-identity-fresh-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(root);
+    const auto now = static_cast<std::int64_t>(std::time(nullptr));
+    const auto identity = [](std::int64_t savedAt, std::string avatar) {
+        Json providers = Json::object();
+        for (const auto* name : {"kugou", "netease", "qishui", "qq"})
+            providers[name] = Json{{"status", "signed-in"}, {"userId", "42"}, {"displayName", "Saved"},
+                {"avatarUrl", avatar}, {"savedAt", savedAt}};
+        return Json{{"version", 1}, {"providers", providers}}.dump();
+    };
+    {
+        std::ofstream file(root / L"account-identity.json", std::ios::binary | std::ios::trunc);
+        file << identity(now, "https://q1.qlogo.cn/saved.jpg");
+    }
+    std::atomic<int> qqCalls{0};
+    MusicProviderAccountOptions options;
+    options.root = root;
+    options.pollInterval = 5ms;
+    options.load = [](Provider) { return Json::object(); };
+    options.save = [](Provider, const Json&) {};
+    options.clear = [](Provider) {};
+    options.execute = [&](Provider provider, Operation, Json&, const Cancelled&) {
+        if (provider == Provider::QQ) ++qqCalls;
+        return SignedIn();
+    };
+    MusicProviderAccountSession session(options);
+    session.HandlePage({"snapshot"});
+    const auto state = State(session);
+    const auto qq = state["accounts"][1];
+    Require(qq["status"] == "signed-in" && qq["userId"] == "42" && qq["displayName"] == "Saved" &&
+        qq["avatarUrl"] == "https://q1.qlogo.cn/saved.jpg", "saved identity is shown without waiting");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    Require(qqCalls == 0, "a fresh saved identity costs no login request");
+    Require(State(session)["accounts"][1]["status"] == "signed-in", "the fresh identity stays signed in");
+    session.Shutdown();
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}
+void SavedIdentitySurvivesTransientFailure() {
+    // A day-old saved identity still shows immediately; its background check runs,
+    // and a transport failure must not turn the account into an error.
+    const auto root = std::filesystem::temp_directory_path() /
+        ("lume-identity-stale-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(root);
+    const auto stale = static_cast<std::int64_t>(std::time(nullptr)) - 3 * 24 * 60 * 60;
+    {
+        std::ofstream file(root / L"account-identity.json", std::ios::binary | std::ios::trunc);
+        Json providers = Json::object();
+        for (const auto* name : {"kugou", "netease", "qishui", "qq"})
+            providers[name] = Json{{"status", "signed-in"}, {"userId", "42"}, {"displayName", "Saved"},
+                {"avatarUrl", ""}, {"savedAt", stale}};
+        file << Json{{"version", 1}, {"providers", providers}}.dump();
+    }
+    std::atomic<int> calls{0};
+    std::atomic<bool> failed{false};
+    MusicProviderAccountOptions options;
+    options.root = root;
+    options.pollInterval = 5ms;
+    options.load = [](Provider) { return Json{{"secret", "saved"}}; };
+    options.save = [](Provider, const Json&) {};
+    options.clear = [](Provider) {};
+    options.execute = [&](Provider, Operation operation, Json&, const Cancelled&) -> Reply {
+        Require(operation == Operation::Refresh, "a stale identity is checked with a refresh");
+        ++calls;
+        failed = true;
+        throw std::runtime_error("network");
+    };
+    MusicProviderAccountSession session(options);
+    session.HandlePage({"snapshot"});
+    Require(State(session)["accounts"][1]["status"] == "signed-in", "stale identity shows immediately");
+    Require(Await([&] { return failed.load(); }), "stale identity is checked in the background");
+    Require(Await([&] { while (session.DrainNotification()) {} return !session.HasWork(); }),
+        "background check settles");
+    const auto after = State(session)["accounts"][1];
+    Require(after["status"] == "signed-in" && after["displayName"] == "Saved" && after["error"] == "",
+        "a transport failure keeps the saved identity and stays silent");
+    session.Shutdown();
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
 }
 void StaleCommands() {
     std::atomic<bool> entered{false}, release{false}, cancelled{false};
@@ -747,6 +834,8 @@ int main() {
         ShutdownLogout();
         RestoreRetry(false);
         RestoreRetry(true);
+        SavedIdentitySkipsFreshCheck();
+        SavedIdentitySurvivesTransientFailure();
         StaleCommands();
         ExpiryBeforeNetwork();
         ExpiryAfterLoad();

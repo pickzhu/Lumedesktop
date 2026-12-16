@@ -40,8 +40,9 @@ test('component selections keep exact command keys and numeric conversions',()=>
   const before=f.commands.length;
   assert.equal(f.controller.select('dynamicIsland-layer','unknown'),true);
   assert.equal(f.controller.select('wallpaper-kind','image'),false);
-  assert.equal(f.controller.select('weather-city','shanghai'),false);
-  assert.equal(f.commands.length,before);
+  assert.equal(f.controller.select('weather-city','shanghai'),true);
+  assert.deepEqual(f.commands.at(-1),['weather','city','shanghai']);
+  assert.equal(f.commands.length,before+1);
 });
 
 test('component buttons toggle the current confirmed property and preserve special command names',()=>{

@@ -21,6 +21,19 @@ bool Id(std::string_view value) {
         value.find_first_not_of("0123456789", 6) == value.npos;
 }
 
+bool RemoteIdentity(const std::string& identity) {
+    return identity.size() > 2 && identity[0] == 'r' && identity[1] == '-';
+}
+
+// Network redirectors re-stamp write times across reconnects; a small drift must not
+// read as "file changed".
+bool Moment(std::uint64_t left, std::uint64_t right, bool tolerance) {
+    if (left == right) return true;
+    if (!tolerance) return false;
+    constexpr std::uint64_t kDrift = 20000000ull; // 2 seconds in FILETIME ticks
+    return (left > right ? left - right : right - left) <= kDrift;
+}
+
 bool Valid(const LibraryEntry& entry) {
     const auto& t = entry.track;
     return Id(t.id) && !t.source.empty() &&
@@ -75,9 +88,15 @@ LibraryChange MusicLibrary::Upsert(LibraryEntry entry) {
         if (!Valid(entry)) return LibraryChange::Invalid;
         // ponytail: linear lookup bounded at 4096 entries; add an index only if this cap grows.
         const auto found = std::find_if(entries_.begin(), entries_.end(),
-            [&](const auto& e) { return e.identity == entry.identity || e.track.id == entry.track.id; });
+            [&](const auto& e) { return e.identity == entry.identity || e.track.id == entry.track.id ||
+                (!entry.track.source.empty() && e.track.source == entry.track.source); });
         if (found != entries_.end()) {
-            if (found->identity != entry.identity) return LibraryChange::Invalid;
+            // Network sources can be re-keyed (new identity) while the same file is
+            // still there; accept the migration instead of rejecting it as foreign.
+            const bool migrated = found->track.source == entry.track.source &&
+                found->bytes == entry.bytes && Moment(found->modified, entry.modified,
+                    RemoteIdentity(found->identity) || RemoteIdentity(entry.identity));
+            if (found->identity != entry.identity && !migrated) return LibraryChange::Invalid;
             entry.track.id = found->track.id;
             if (!entry.track.artwork.empty()) entry.track.artwork = "music-artwork:" + entry.track.id;
             if (EncodeEntry(*found) == EncodeEntry(entry) && found->unavailable == entry.unavailable)

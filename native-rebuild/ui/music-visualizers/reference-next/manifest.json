@@ -596,7 +596,7 @@
     "src/entry.tsx": "f43baff40b6f5b8c05ffc5ef1f12807de79587f487afb4db36dd68db29db655f",
     "src/protocol.js": "b86e48d0d98a4e616ac8a7688d18dab55079e7b7df44bad970634f1ef6a5513c",
     "index.html": "1596a579130e7a1885be843db8b5920cfd8c22b196cc09c2aec3bb831b958c07",
-    "../../music-preference-values.js": "f6e83e403df1005a632d4a8ec55f1406a0ac721139437ebc4b7ff7135a10d1fa",
+    "../../music-preference-values.js": "8e2e0a68cd623bc99752b6f49cf516f8b940550c434b5b2c02be09018efee50b",
     "../reference/src/protocol.js": "99b64b48a761c0449bc0adc4a11c7273e76cf04b14b56ba523647f4da6e6f801"
   },
   "buildScriptSha256": "110f0dc3b04d66d6b04eb2f987f0260407e7cdb1cb78e4d6d9e989c19a2cc637",
@@ -1064,8 +1064,8 @@
     },
     {
       "path": "entry.js",
-      "bytes": 217874,
-      "sha256": "588f73827ac15f8dac9e11dd207f4e7ad4628161980628ad90a7071b6e619ee2"
+      "bytes": 218162,
+      "sha256": "01ecede4504e8d00b3c8f6b977865670e0d466575e3ec6444c0d26b8d204bd2a"
     },
     {
       "path": "licenses/@chenglou/pretext/LICENSE",

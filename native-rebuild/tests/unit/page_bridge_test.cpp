@@ -18,6 +18,10 @@ void Expect(bool value, const char* message) {
 }
 
 void TestExactVersionedCommands() {
+    Expect(ParsePageCommand(L"v1|window|music-import-folder") == PageCommand::MusicImportFolder &&
+        ParsePageCommand(L"v1|window|music-import-files") == PageCommand::MusicImportFiles &&
+        ParsePageCommand(L"v1|window|music-import-folders") == PageCommand::Invalid,
+        "local music import pickers are exact versioned window commands");
     Expect(ParsePageCommand(L"v1|organizer|instance|1") == PageCommand::OrganizerInstanceFirst &&
            lume::ui::ParsePageJson(L"\"v1|organizer|instance|64\"") == PageCommand::OrganizerInstanceLast,
            "organizer instance commands reach every collection the model can store");
@@ -282,12 +286,36 @@ void TestCanonicalJsonMessages() {
     Expect(lume::ui::ParsePageJson(L"\"" + std::wstring(100000, L'x') + L"\"") == PageCommand::Invalid,
            "oversized JSON string is rejected");
 }
+void TestWeatherPlaceJson() {
+    // 天河区 in UTF-8, hex encoded as the page sends it.
+    const auto place = lume::ui::ParseWeatherPlacePageJson(
+        L"\"v1|weather|place|23.1291|113.2644|Asia/Shanghai|e5a4a9e6b2b3e58cba\"");
+    Expect(place && place->latitude > 23.12 && place->latitude < 23.13 &&
+               place->longitude > 113.26 && place->longitude < 113.27 &&
+               place->timezone == "Asia/Shanghai" && place->name == "\xE5\xA4\xA9\xE6\xB2\xB3\xE5\x8C\xBA",
+           "weather place decodes coordinates, zone and UTF-8 name");
+    const std::wstring_view invalid[] = {
+        L"\"v1|weather|place|23.1|113.2|Asia/Shanghai\"",          // no name
+        L"\"v1|weather|place|91|113.2|Asia/Shanghai|e5a4a9\"",     // latitude out of range
+        L"\"v1|weather|place|23.1|113.2|Asia Shanghai|e5a4a9\"",   // zone charset
+        L"\"v1|weather|place|23.1|113.2|Asia/Shanghai|e5a4a\"",    // odd hex
+        L"\"v1|weather|place|23.1|113.2|Asia/Shanghai|zz\"",       // not hex
+        L"\"v1|weather|place|23.1|113.2|Asia/Shanghai|00\"",       // control byte
+        L"\"v1|weather|place|23.1|113.2|Asia/Shanghai|ff\"",       // invalid UTF-8
+        L"\"v1|weather|place|2e3.1|113.2|Asia/Shanghai|e5a4a9\"",  // exponent not allowed
+        L"\"v1|weather|place|23.1|113.2|Asia/Shanghai|e5a4a9\" ",  // trailing space
+        L"v1|weather|place|23.1|113.2|Asia/Shanghai|e5a4a9",      // not JSON quoted
+    };
+    for (const auto json : invalid)
+        Expect(!lume::ui::ParseWeatherPlacePageJson(json), "malformed weather place is rejected");
+}
 }  // namespace
 
 int main() {
     TestExactVersionedCommands();
     TestMalformedAndUnversionedMessages();
     TestCanonicalJsonMessages();
+    TestWeatherPlaceJson();
     std::cout << "page_bridge_test: passed\n";
     return 0;
 }

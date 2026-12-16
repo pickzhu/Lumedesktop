@@ -1,4 +1,5 @@
 #include "apps/shell/music_library_worker.h"
+#include "platform/windows/diagnostics/runtime_log.h"
 #include "platform/windows/text_util.h"
 
 #include "core/music/music_model.h"
@@ -115,11 +116,14 @@ std::wstring StateError(std::wstring_view state, std::string_view error, bool cl
 }
 
 struct MusicLibraryWorker::Impl {
-    enum class Kind { Restore, Import, Remove, Page, Play, Artwork };
+    enum class Kind { Restore, Import, Sync, Remote, Remove, Page, Play, Artwork, Revalidate };
     struct Request {
         Kind kind;
         std::vector<std::wstring> paths;
+        std::vector<MusicLibraryRemoteTrack> remote;
+        bool prune = false;
         std::string id;
+        std::string account;
         std::size_t offset = 0, limit = 100;
         Action action = Action::None;
         std::uint64_t generation = 0, artworkEpoch = 0;
@@ -203,6 +207,12 @@ struct MusicLibraryWorker::Impl {
         cache = std::move(tracks);
     }
 
+    std::set<std::string> AllLeasedArtwork() const {
+        std::set<std::string> ids;
+        for (const auto& item : artwork) ids.insert(item.first);
+        return ids;
+    }
+
     void ReleaseArtworkExcept(const std::set<std::string>& keep,
         std::unique_ptr<platform::windows::WallpaperMediaServer>& media) {
         for (auto it = artwork.begin(); it != artwork.end();) {
@@ -230,9 +240,11 @@ struct MusicLibraryWorker::Impl {
 
     std::string EnsureArtwork(MusicLibrarySession& session, std::string_view id,
         std::unique_ptr<platform::windows::WallpaperMediaServer>& media) {
-        if (!visible || !Id(id)) return {};
+        // An already leased cover is handed back even while the page is not
+        // visible: revoking it would break the pictures the page still shows.
         const auto found = artwork.find(std::string(id));
         if (found != artwork.end()) return found->second.url;
+        if (!visible || !Id(id)) return {};
         if (artwork.size() >= kMaxPageArtwork || artworkBytes >= kMaxArtworkBytes) return {};
         const auto epochAtRead = artworkEpoch->load();
         const auto png = session.Artwork(id);
@@ -273,7 +285,7 @@ struct MusicLibraryWorker::Impl {
         std::unique_ptr<platform::windows::WallpaperMediaServer>& media,
         bool& hasArtwork) {
         hasArtwork = false;
-        Json json = Json::parse(Utf8(session.State(pageOffset, pageLimit)));
+        Json json = Json::parse(Utf8(session.State(pageOffset, pageLimit, pageAccount)));
         if (!error.empty()) json["error"] = error;
         std::set<std::string> keep;
         if (visible) {
@@ -284,12 +296,14 @@ struct MusicLibraryWorker::Impl {
             }
             if (!explicitArtwork.empty()) keep.insert(explicitArtwork);
         }
-        ReleaseArtworkExcept(keep, media);
-        if (visible && json.contains("tracks") && json["tracks"].is_array()) {
+        ReleaseArtworkExcept(visible ? keep : AllLeasedArtwork(), media);
+        if (json.contains("tracks") && json["tracks"].is_array()) {
             for (auto& item : json["tracks"]) {
                 const auto id = item.value("id", std::string{});
                 const auto token = item.value("artwork", std::string{});
                 if (item.value("available", false) && token.rfind("music-artwork:", 0) == 0) {
+                    // Hidden pages keep the covers they already fetched, so coming
+                    // back to them never has to rebuild (and never flashes).
                     const auto url = EnsureArtwork(session, id, media);
                     item["artwork"] = url;
                     hasArtwork = hasArtwork || !url.empty();
@@ -297,8 +311,6 @@ struct MusicLibraryWorker::Impl {
                     item["artwork"] = "";
                 }
             }
-        } else if (json.contains("tracks") && json["tracks"].is_array()) {
-            for (auto& item : json["tracks"]) item["artwork"] = "";
         }
         return Wide(json.dump());
     }
@@ -354,6 +366,27 @@ struct MusicLibraryWorker::Impl {
             out.error = out.imported->error;
             Cache(session);
             break;
+        case Kind::Sync:
+            ReleaseArtwork(media);
+            out.imported = session.SyncFolders();
+            if (out.imported && out.imported->error == "no-folders") out.imported->error.clear();
+            out.error = out.imported ? out.imported->error : std::string{};
+            Cache(session);
+            break;
+        case Kind::Remote:
+            ReleaseArtwork(media);
+            out.imported = session.ImportRemote(request.remote, request.prune);
+            // A quiet background sync must not report "nothing imported" to the page.
+            if (out.imported) out.imported->background = true;
+            out.error = out.imported->error;
+            Cache(session);
+            break;
+        case Kind::Revalidate:
+            // Availability is cached when the index is restored. A volume mounted
+            // after startup only becomes playable once it is rechecked, so refresh
+            // the cache and republish the page. Nothing is imported or written.
+            Cache(session);
+            break;
         case Kind::Remove:
             if (!session.Remove(request.id)) out.error = session.LastError();
             Cache(session);
@@ -365,11 +398,16 @@ struct MusicLibraryWorker::Impl {
             if (!cacheReady) Cache(session);
             pageOffset = request.offset;
             pageLimit = request.limit;
+            pageAccount = request.account;
             break;
         case Kind::Play: {
             if (!cacheReady) Cache(session);
             const auto selected = Validate(session, request.id);
-            if (!selected) { out.error = "track-unavailable"; break; }
+            if (!selected) {
+                out.error = "track-unavailable";
+                lume::platform::windows::diag::Log("music-library", "play " + request.id + ": unresolved");
+                break;
+            }
             if (request.action == Action::Play) {
                 std::vector<music::Track> candidates;
                 {
@@ -417,7 +455,7 @@ struct MusicLibraryWorker::Impl {
 
     void Run() {
         MusicLibrarySession session({options.root, music::kMaxLibraryTracks,
-            [this] { return stopping.load(); }});
+            [this] { return stopping.load(); }, options.managedSource});
         std::unique_ptr<platform::windows::WallpaperMediaServer> media;
         for (;;) {
             std::optional<Request> request;
@@ -550,6 +588,7 @@ struct MusicLibraryWorker::Impl {
     std::shared_ptr<std::atomic<std::uint64_t>> artworkEpoch =
         std::make_shared<std::atomic<std::uint64_t>>(0);
     std::size_t pageOffset = 0, pageLimit = 100;
+    std::string pageAccount;
 };
 
 MusicLibraryWorker::MusicLibraryWorker(MusicLibraryWorkerOptions options)
@@ -558,6 +597,23 @@ MusicLibraryWorker::~MusicLibraryWorker() { Shutdown(); }
 bool MusicLibraryWorker::Restore() {
     Impl::Request request(Impl::Kind::Restore);
     request.action = Action::Restore;
+    return impl_->Submit(std::move(request));
+}
+bool MusicLibraryWorker::Sync() {
+    Impl::Request request(Impl::Kind::Sync);
+    return impl_->Submit(std::move(request));
+}
+bool MusicLibraryWorker::Revalidate() {
+    Impl::Request request(Impl::Kind::Revalidate);
+    return impl_->Submit(std::move(request));
+}
+bool MusicLibraryWorker::Remote(std::vector<MusicLibraryRemoteTrack> tracks, bool prune) {
+    // An empty catalog is a valid "account signed out" prune.
+    if (tracks.empty() && !prune) return false;
+    if (tracks.size() > music::kMaxLibraryTracks) return false;
+    Impl::Request request(Impl::Kind::Remote);
+    request.remote = std::move(tracks);
+    request.prune = prune;
     return impl_->Submit(std::move(request));
 }
 bool MusicLibraryWorker::Import(std::vector<std::wstring> paths) {
@@ -575,10 +631,12 @@ bool MusicLibraryWorker::Remove(std::string id) {
     request.id = std::move(id);
     return impl_->Submit(std::move(request));
 }
-bool MusicLibraryWorker::Page(std::size_t offset, std::size_t limit) {
+bool MusicLibraryWorker::Page(std::size_t offset, std::size_t limit, std::string account) {
     if (!limit) return false;
+    if (account != "" && account != "local" && account != "nas") return false;
     Impl::Request request(Impl::Kind::Page);
     request.offset = offset; request.limit = std::min<std::size_t>(limit, 256);
+    request.account = std::move(account);
     return impl_->Submit(std::move(request));
 }
 bool MusicLibraryWorker::Play(std::string id, Action action) {
@@ -602,13 +660,12 @@ void MusicLibraryWorker::SetVisible(bool visible) {
     if (impl_->stopping || impl_->visible == visible) return;
     impl_->visible = visible;
     impl_->visibilityEpoch = ++impl_->stateEpoch;
-    if (!visible) {
-        ++*impl_->artworkEpoch;
-    }
-    if (impl_->thread.joinable()) {
-        impl_->revokeArtwork = true;
-        impl_->condition.notify_one();
-    }
+    // No revoke here on purpose. Revoking stops the media server and drops every
+    // cover URL the page is still showing — a window that merely lost the
+    // foreground (or a wallpaper window covering it) would blank the whole list.
+    // Cover leases are released only when the page's media is replaced or the
+    // worker stops.
+    if (impl_->thread.joinable()) impl_->condition.notify_one();
 }
 std::vector<MusicLibraryWorkerResult> MusicLibraryWorker::Drain() {
     std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -623,10 +680,9 @@ std::vector<MusicLibraryWorkerResult> MusicLibraryWorker::Drain() {
             value.artworkUrl.clear();
             if (value.error.empty()) value.state.clear();
             else value.state = StateError(value.state, value.error, true);
-        } else if (!impl_->visible) {
-            value.artworkUrl.clear();
-            if (!value.state.empty()) value.state = StateError(value.state, {}, true);
         } else {
+            // A page that is merely covered (wallpaper window, another app in front)
+            // keeps the covers it already has instead of losing them.
             if (!impl_->liveArtwork.count(value.artworkUrl)) value.artworkUrl.clear();
             if (!value.state.empty())
                 value.state = StateError(value.state, {}, false, &impl_->liveArtwork);

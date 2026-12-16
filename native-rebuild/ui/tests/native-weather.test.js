@@ -19,7 +19,14 @@ test('a widget the desktop layer refused reports its own error',()=>{
 });
 test('weather bridge restricts cities and separates data failures from settings results',()=>{
   const sent=[];const bridge=createBridge({postMessage:v=>sent.push(v)});
-  for(const [city] of weatherCities)assert.equal(bridge.send('weather','city',city),true);
+  for(const [city] of weatherCities)if(city!=='custom')assert.equal(bridge.send('weather','city',city),true);
+  // "custom" only exists together with searched coordinates, never on its own.
+  assert.equal(bridge.send('weather','city','custom'),false);
+  assert.equal(bridge.send('weather','place',23.1291,113.2644,'Asia/Shanghai','天河区'),true);
+  assert.equal(sent.at(-1),'v1|weather|place|23.1291|113.2644|Asia/Shanghai|e5a4a9e6b2b3e58cba');
+  for(const c of [['place',91,113,'Asia/Shanghai','x'],['place',23,181,'Asia/Shanghai','x'],
+    ['place',23,113,'Asia Shanghai','x'],['place',23,113,'Asia/Shanghai',''],['place',23,113,'Asia/Shanghai','x'.repeat(121)]])
+    assert.equal(bridge.send('weather',...c),false,JSON.stringify(c));
   for(const c of [['enabled',true],['enabled',false],['material','frosted-glass'],['material','liquid-glass'],['reset'],['refresh']])
     assert.equal(bridge.send('weather',...c),true);
   for(const c of [['city','other'],['city','上海'],['city','shanghai',1],['enabled','true'],['refresh',1],['material','solid']])
@@ -28,10 +35,16 @@ test('weather bridge restricts cities and separates data failures from settings 
   assert.equal(validHostMessage(message()),true);
   assert.equal(validHostMessage({version:1,type:'navigate',page:'weather'}),true);
   assert.equal(validHostMessage(message(data)),true);
-  for(const fields of [{city:'other'},{width:319},{height:151},{loading:1},{weatherError:'other'},{extra:1},{saved:true},
-    {source:'met-norway'},{hasWeather:true},{...data,validAt:-1},{...data,source:'open-meteo'},{...data,remainingDay:1},
-    {systemLocation:'maybe'},{systemLocation:true}])
+  for(const fields of [{city:'other'},{city:'custom'},{width:319},{height:151},{loading:1},{weatherError:'other'},{extra:1},{saved:true},
+    {source:'met-norway'},{hasWeather:true},{...data,validAt:-1},{...data,source:'other-source'},{...data,remainingDay:1},
+    {systemLocation:'maybe'},{systemLocation:true},
+    {place:{name:'天河',latitude:23.1,longitude:113.3,timezone:'Asia/Shanghai'}},
+    {city:'custom',place:{name:'',latitude:23.1,longitude:113.3,timezone:'Asia/Shanghai'}},
+    {city:'custom',place:{name:'天河',latitude:91,longitude:113.3,timezone:'Asia/Shanghai'}},
+    {city:'custom',place:{name:'天河',latitude:23.1,longitude:113.3,timezone:'Asia Shanghai'}},
+    {city:'custom',place:{name:'天河',latitude:23.1,longitude:113.3,timezone:'Asia/Shanghai',extra:1}}])
     assert.equal(validHostMessage(message(fields)),false,JSON.stringify(fields));
+  assert.equal(validHostMessage(message({city:'custom',place:{name:'天河区',latitude:23.1291,longitude:113.2644,timezone:'Asia/Shanghai'}})),true);
   assert.equal(validHostMessage(message({saved:true,result:'applied',loadStatus:'loaded',weatherError:'unavailable'})),true);
 });
 test('weather keeps pending saves through background updates and uses confirmed city after rollback',()=>{
@@ -48,13 +61,14 @@ test('weather keeps pending saves through background updates and uses confirmed 
   assert.equal(state.weather.city,'shanghai');
   assert.equal(reduce(initialState(),{type:'unavailable',scope:'all'}).weatherStatus,'unavailable');
 });
-test('weather settings hide city selection and retain material and saved city',()=>{
+test('weather settings offer a location selector and retain material and saved city',()=>{
   const state=reduce(initialState(),{type:'host',message:message({enabled:true,city:'shanghai'})});
   const html=weatherPage(state);
   assert.match(html,/data-settings-scope="weather"/);
   assert.doesNotMatch(html,/data-action="weather-toggle"/);
   assert.match(card({id:'weather',title:'天气'},state,true),/aria-checked="true"[^>]*data-action="weather-toggle"/);
-  assert.doesNotMatch(html,/weather-city|选择城市|Select a city/);
+  assert.match(html,/data-select="weather-city"/);
+  assert.match(html,/data-select-value="custom"/);
   assert.equal(state.weather.city,'shanghai');
   assert.match(html,/data-action="weather-reset"/);
   assert.doesNotMatch(weatherPage(state,'details'),/数据来源与许可|Data sources and licenses|CC BY 4.0/);

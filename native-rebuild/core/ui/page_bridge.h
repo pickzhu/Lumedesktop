@@ -194,6 +194,7 @@ enum class PageCommand {
     CountdownStyleFirst, CountdownStyleLast = CountdownStyleFirst + 2,
     CountdownPresetFirst, CountdownPresetLast = CountdownPresetFirst + 7,
     CountdownYearlyOn, CountdownYearlyOff, CountdownCountUpOn, CountdownCountUpOff, CountdownEdit, CountdownColor, CountdownAccent,
+    CountdownLunarOn, CountdownLunarOff, CountdownLunarDateFirst, CountdownLunarDateLast = CountdownLunarDateFirst + 1129,
     CountdownInstanceFirst, CountdownInstanceLast = CountdownInstanceFirst + 15,
     CountdownDateFirst, CountdownDateLast = CountdownDateFirst + 2932896,
     // 时光: photos and videos.
@@ -209,6 +210,8 @@ enum class PageCommand {
     WeatherMaterialNone, OrganizerMaterialNone, RadialMaterialNone,
     TodayTodoMaterialNone, PomodoroMaterialNone, CountdownMaterialNone,
     MomentsMaterialNone,
+    // Native pickers for the local music library (folder scan, then files).
+    MusicImportFolder, MusicImportFiles,
 };
 
 // Only the exact, versioned page protocol is accepted; no normalization.
@@ -224,5 +227,15 @@ struct OrganizerRenamePageCommand {
 
 // The settings editor sends the collection ID and a bounded, hex-encoded UTF-8 title.
 std::optional<OrganizerRenamePageCommand> ParseOrganizerRenamePageJson(std::wstring_view json) noexcept;
+
+struct WeatherPlacePageCommand {
+    double latitude = 0, longitude = 0;
+    std::string name;      // Decoded UTF-8 display name.
+    std::string timezone;  // IANA zone the geocoder reported.
+};
+
+// "v1|weather|place|<latitude>|<longitude>|<timezone>|<hex UTF-8 name>"; the
+// session still validates the decoded place before it is saved.
+std::optional<WeatherPlacePageCommand> ParseWeatherPlacePageJson(std::wstring_view json) noexcept;
 
 }  // namespace lume::ui

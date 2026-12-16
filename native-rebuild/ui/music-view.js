@@ -4,7 +4,8 @@ import {musicCollectionKey} from './music-collections.js';
 import {DEFAULT_MUSIC_PREFERENCES,SONNET_COLOR_KEYS,sameMusicPreferences} from './music-preference-values.js';
 import {DEFAULT_MUSIC_BACKGROUND,closeMusicVisualizerPicker,setMusicVisualizerPickerOpen,setMusicEffectPickerOpen,setMusicBackgroundPickerOpen,positionMusicBackgroundPicker,updateMusicSettings,updateMusicBackground,createMusicFontPicker} from './music-settings.js';
 import {MUSIC_PANEL_TABS,updateMusicPlayerPanel} from './music-player-panel.js';
-import {mountMusicBackground} from './music-background-view.js';
+import {mountMusicBackground,musicDefaultBackground} from './music-background-view.js';
+import {validMusicBackgroundLoopbackUrl} from './music-background.js';
 import {mountMusicEffects} from './music-effects.js';
 import {copySongInfo} from './music-cover-actions.js';
 import {mountMusicProviderAccountView,MUSIC_PROVIDERS} from './music-provider-account.js';
@@ -27,6 +28,61 @@ const loadMaterial=async(surface,options)=>{
 
 const initialView = () => ({nav:"recommendations", screen:"home", panel:"", query:"", search:"",
   listQuery:"", listSearchOpen:false, playlistGroup:"owned",visualizer:DEFAULT_MUSIC_VISUALIZER,panelTab:'globalSettings'});
+// The picture painted last time this page was mounted. Re-used as the first frame
+// when the fresh state has not arrived yet, so entering the page never shows a
+// stand-in image before the real wallpaper.
+let lastPaintedBackground=null;
+// The background canvas and its compositor outlive the page: leaving the music
+// view must not throw away decoded frames, or every return shows an empty canvas
+// (black for as long as the video needs to decode its first frame).
+let keptBackground=null;
+// The mounted page that owns the background callbacks right now.
+let backgroundHost=null;
+// Covers already painted in this run, by track id. Leases are stable for the whole
+// session, so remembering them keeps a row covered even when a snapshot arrives
+// without artwork (paging, re-check, account switch).
+const knownCovers=new Map();
+// Covers arrive as short-lived loopback leases: the host revokes and republishes
+// them, so the same picture comes back under a new URL and every rebuild has to
+// fetch it again — which is exactly the flicker on a row cover and the blank cover
+// after a fast track switch. Copying each cover into a blob URL once, the first
+// time it is seen, gives the page a source that never expires and decodes from
+// memory, so later renders paint it in the same frame.
+const coverBlobs=new Map();
+const coverRequests=new Map();
+const kMaxCoverBlobs=400;
+function requestCoverBlob(id,url) {
+  if(!id||!url||coverBlobs.has(id)||coverRequests.has(id))return;
+  // Only the loopback artwork server is worth copying; platform CDN URLs are
+  // already cacheable https and must not be fetched with CORS on every row.
+  if(!/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{64}\//.test(url))return;
+  coverRequests.set(id,true);
+  const done=()=>coverRequests.delete(id);
+  fetch(url,{cache:'no-store'}).then(response=>response.ok?response.blob():null).then(blob=>{
+    done();
+    if(!blob)return;
+    coverBlobs.set(id,URL.createObjectURL(blob));
+    if(coverBlobs.size>kMaxCoverBlobs) {
+      const oldest=coverBlobs.keys().next().value;
+      const stale=coverBlobs.get(oldest);
+      coverBlobs.delete(oldest);
+      if(stale)URL.revokeObjectURL(stale);
+    }
+    coverBlobArrived?.();
+  }).catch(done);
+}
+// The mounted music view registers how to repaint covers once a blob lands.
+let coverBlobArrived=null;
+// A cover element's URL without the retry fragment that a failed load left on it.
+function imageSource(image) {
+  return (image?.getAttribute('src')||'').split('#')[0];
+}
+// Which track a cover element belongs to: its row, or the now-playing track for the
+// player bar and the player panel.
+function coverIdOf(image,current) {
+  return image?.closest('[data-music-track-id]')?.dataset.musicTrackId||
+    (image?.closest('.MusicPlayerArtwork, .MusicPanelCover')?current?.id||'':'');
+}
 function restoreViewState(saved, scrollPositions) {
   const view=initialView();
   if(!saved || typeof saved!=="object")return view;
@@ -44,6 +100,7 @@ function restoreViewState(saved, scrollPositions) {
   if(typeof saved.railPinned==='boolean')view.railPinned=saved.railPinned;
   if(typeof saved.immersive==='boolean')view.immersive=saved.immersive;
   if(typeof saved.listSearchOpen==="boolean")view.listSearchOpen=saved.listSearchOpen;
+  if(typeof saved.nasOpen==='boolean')view.nasOpen=saved.nasOpen;
   if(["owned","subscribed"].includes(saved.playlistGroup))view.playlistGroup=saved.playlistGroup;
   view.visualizer=resolveMusicVisualizer(saved.visualizer);
   if(Array.isArray(saved.scrollPositions))for(const entry of saved.scrollPositions.slice(0,120)) {
@@ -95,14 +152,20 @@ function setPlayerMenuOpen(surface, open, kind) {
 
 // Owns only the mounted music subtree. The caller retains native lifecycle,
 // import transport and account ownership; renderer functions own markup.
-export function mountMusicView(root, {snapshot = initialMusicState(), viewState, send, onImport, onNotice,
+export function mountMusicView(root, {snapshot = initialMusicState(), viewState, send, onImport, onImportFolder, onImportFiles, onNotice,
   library = {}, createVisualizer = mountMusicVisualizer, preferences, onPreferencePreview, onPreferenceCommit,
   background=DEFAULT_MUSIC_BACKGROUND,onBackgroundAction,createBackground=mountMusicBackground,
   createEffects=mountMusicEffects,providerAccount,queryFonts,createMaterial=loadMaterial,
-  ensureFont,onFontUpload,getFontLabel,queryBackgrounds,onBackgroundSelect,online,localLibrary,desktopControls,onDesktopBack,
-  onExitFullscreen,onImmersiveChange,defaultBackground} = {}) {
+  ensureFont,onFontUpload,getFontLabel,queryBackgrounds,onBackgroundSelect,online,localLibrary,nas,desktopControls,onDesktopBack,onNasSource,
+  onExitFullscreen,onImmersiveChange,defaultBackground,desktopWallpaper=null,getDesktopWallpaperId,
+  getDesktopWallpaper} = {}) {
   let state = normalizeMusicState(snapshot), view;
   let disposed = false, surface = null;
+  // The wallpaper Lume is applying right now, as a still preview the background
+  // layer can paint. Null means the desktop is not managed by Lume.
+  let desktopBackground = desktopWallpaper;
+  // Applied wallpaper id, available even when its cover never resolved.
+  const desktopWallpaperId=()=>getDesktopWallpaperId?.()||'';
   let seek = null, cancelledSeek = false, keySeek = null, pressed = null;
   let visualizer = null;
   let accountView = null;
@@ -264,10 +327,169 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     return document.activeElement === element;
   }
 
+  // The snapshot taken when the view mounted can be stale: the music page is
+  // often opened before Lume finished applying a wallpaper, or straight from the
+  // titlebar button without going through the wallpaper-aware entry points.
+  // Re-reading the lazy getter at use time keeps follow mode honest.
+  function refreshDesktopBackground() {
+    if(typeof getDesktopWallpaper!=='function')return false;
+    let next=null;
+    try{next=getDesktopWallpaper()||null;}catch{next=null;}
+    if((next?.url||'')===(desktopBackground?.url||'')&&(next?.name||'')===(desktopBackground?.name||''))return false;
+    desktopBackground=next;
+    syncBackdropStill();
+    return true;
+  }
+
+  // The compositor paints into a canvas, and a canvas is transparent for as long
+  // as its first frame is not drawn (and again right after any resize, which
+  // clears it). That gap is what showed up as a black flash when the music page
+  // opened. Painting the very same wallpaper still as the canvas' own CSS
+  // background means every clear frame shows the wallpaper, and the live frame
+  // simply covers it.
+  function syncBackdropStill() {
+    if(!backgroundCanvas)return;
+    const still=followWanted()?(desktopBackground?.url||''):'';
+    if((backgroundCanvas.dataset.musicBackdropStill||'')===still)return;
+    if(still){
+      backgroundCanvas.dataset.musicBackdropStill=still;
+      backgroundCanvas.style.backgroundImage=`url("${still.replace(/["\\]/g,'')}")`;
+    }else{
+      delete backgroundCanvas.dataset.musicBackdropStill;
+      backgroundCanvas.style.backgroundImage='';
+    }
+  }
+
+  function followingDesktop() {
+    if(settings.preferences?.followDesktopWallpaper===true&&!desktopBackground)refreshDesktopBackground();
+    return settings.preferences?.followDesktopWallpaper===true && !!desktopBackground;
+  }
+  // Media formats the background compositor accepts, keyed by the lease file
+  // extension native hands out for the applied wallpaper.
+  const MIRROR_FORMATS={mp4:["video","video/mp4"],webm:["video","video/webm"],
+    jpg:["image","image/jpeg"],jpeg:["image","image/jpeg"],png:["image","image/png"],
+    webp:["image","image/webp"],gif:["image","image/gif"]};
+  // The applied wallpaper's own decrypted stream, so follow mode mirrors the
+  // live wallpaper (a video keeps moving) instead of a cached store cover.
+  function desktopMirror() {
+    const source=desktopBackground?.media;
+    if(!source?.url)return null;
+    const format=MIRROR_FORMATS[source.extension];
+    if(!format||!validMusicBackgroundLoopbackUrl(source.url))return null;
+    const id=('desktop-mirror-'+String(desktopBackground.id||'wallpaper')).toLowerCase()
+      .replace(/[^a-z0-9-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,80);
+    if(!/^[a-z0-9-]{1,80}$/.test(id))return null;
+    return {id,name:desktopBackground.name||'桌面壁纸',kind:format[0],mimeType:format[1],url:source.url};
+  }
+  // The painted background: the desktop preview while following, otherwise the
+  // user's own pick with the usual default image behind it. `backgroundWaitExpired`
+  // only flips when the host stays silent, so a missing answer still paints.
+  let backgroundWaitExpired=false;
+  // Follow mode is a preference, not a lease: while the wallpaper lease is still
+  // in flight `desktopBackground` is null and `followingDesktop()` is false, yet
+  // painting the saved pick (or the bundled default) first is exactly the flash.
+  const followWanted=()=>settings.preferences?.followDesktopWallpaper===true;
+  function backgroundView() {
+    if(followWanted()&&desktopBackground){
+      const mirror=desktopMirror();
+      // A still cover stays behind the mirror so a revoked lease degrades to a
+      // frozen frame instead of the bundled default.
+      if(mirror)return {media:mirror,defaultMedia:desktopBackground};
+      return {media:null,defaultMedia:desktopBackground};
+    }
+    // Following but no wallpaper yet: paint nothing until it arrives.
+    if(followWanted()&&!backgroundWaitExpired)return {media:null,defaultMedia:null};
+    if(followWanted())return {media:null,defaultMedia:defaultBackground};
+    // Until the host reports the saved pick, the bundled default would be painted
+    // first and then swapped for the real one — a visible second-image flash on
+    // every open. Paint nothing for that one state instead, and fall back to the
+    // default only if the answer never comes.
+    if(background.loaded!==true&&!background.error&&!backgroundWaitExpired)
+      return {media:null,defaultMedia:null};
+    return {media:background.media,defaultMedia:defaultBackground};
+  }
+  // The background canvas only becomes visible once the pick is known — which
+  // needs both the saved background and the preference that says whether it is
+  // the desktop wallpaper being mirrored.
+  const backgroundReady=()=>backgroundWaitExpired||
+    (settings.loaded===true&&(followWanted()?!!desktopBackground:
+      background.loaded===true||!!background.error));
+  // Creating the compositor paints immediately, and with nothing known yet that
+  // first frame is the bundled default — the very flash to avoid. So it is only
+  // created once the real pick is known, or with the picture painted a moment ago
+  // so the first frame is already the right wallpaper.
+  function createBackgroundRenderer() {
+    if(backgroundRenderer||!backgroundCanvas||disposed)return;
+    // A compositor kept from the previous visit already holds the decoded frames;
+    // adopting it means the first painted frame is the wallpaper, not black.
+    if(keptBackground&&keptBackground.canvas===backgroundCanvas){
+      backgroundRenderer=keptBackground.renderer;
+      keptBackground=null;
+      backgroundCanvas.dataset.musicBackgroundState='ready';
+      return;
+    }
+    // The host only hands the wallpaper lease over on request.
+    if(followWanted()&&!desktopBackground)refreshDesktopBackground();
+    const ready=backgroundReady(),seed=ready?null:lastPaintedBackground;
+    if(!ready&&!seed)return;
+    const view=ready?backgroundView():{media:seed,defaultMedia:null};
+    // A video has no frame to show until it decodes; while following the desktop,
+    // that wallpaper's own still cover is the same picture, so paint it first and
+    // crossfade to the live stream instead of showing black in between. Only when
+    // that cover is a usable still, else the fallback would be the bundled default.
+    const poster=followWanted()&&view.media?.kind==='video'&&
+      !!musicDefaultBackground(view.defaultMedia?.url,view.defaultMedia?.name);
+    backgroundRenderer=createBackground(backgroundCanvas,{...(poster?{media:null,defaultMedia:view.defaultMedia}:view),
+      visible:state.pageVisible && nativeVisible,
+      onReady:media=>{
+        lastPaintedBackground=media;
+        backgroundCanvas.dataset.musicBackgroundState='ready';
+        backgroundCanvas.dataset.musicBackgroundId=media.id;
+        backgroundHost?.painted();
+      },
+      onError:()=>{
+        backgroundCanvas.dataset.musicBackgroundState='error';
+        backgroundCanvas.dataset.musicBackgroundId=backgroundRenderer?.getScene?.()?.media?.id||
+          background.media?.id||'default-forest';
+        backgroundHost?.failed();
+      }});
+  }
+  // The 背景设置 row names whatever is actually painted, so turning follow on
+  // shows the desktop wallpaper instead of the saved pick it replaced.
+  function updateBackgroundName() {
+    const name=surface?.querySelector('[data-music-background-name]');
+    if(!name)return;
+    const text=followingDesktop()?(desktopBackground?.name||''):(background.media?.name||'');
+    // Follow is on but Lume is not driving a wallpaper this page can mirror.
+    const shown=settings.preferences?.followDesktopWallpaper===true&&!desktopBackground?'未获取到桌面壁纸':text;
+    if(name.textContent!==shown)name.textContent=shown;
+    name.title=shown;
+  }
+  function updateFollowNote() {
+    const button=surface?.querySelector('[data-music-background-follow]');
+    if(!button)return;
+    const follow=settings.preferences?.followDesktopWallpaper===true;
+    if(follow&&!desktopBackground)refreshDesktopBackground();
+    button.disabled=!settings.loaded||settings.pending;
+    button.setAttribute('aria-checked',String(follow));
+    button.textContent=follow?'开启':'关闭';
+    // No caption line: the row keeps the same rhythm as the other settings rows.
+    // The wallpaper it mirrors is already named on the 背景设置 row above.
+    button.title=follow?(desktopBackground?`跟随桌面壁纸：${desktopBackground.name||'当前壁纸'}`:''):'';
+    updateBackgroundName();
+  }
+
   function playback({syncClock=false}={}) {
     cancelInactiveCopy();
     if (!disposed && surface && root.contains(surface)) {
-      backgroundRenderer?.update({media:background.media,defaultMedia:defaultBackground,visible:state.pageVisible && nativeVisible});
+      createBackgroundRenderer();
+      // The wallpaper may only become known after the page mounted; the still that
+      // hides the canvas' empty frames has to follow it.
+      syncBackdropStill();
+      // Never hand the compositor a stand-in while the real pick is unknown: the
+      // seed frame (or an empty canvas) has to survive until then.
+      if(backgroundReady())
+        backgroundRenderer?.update({...backgroundView(),visible:state.pageVisible && nativeVisible});
       effects?.update({mode:settings.preferences.effectMode||'none',visualizer:view.visualizer,
         visible:state.pageVisible && nativeVisible,scene:backgroundRenderer?.getScene?.(),current:state.current});
       updateMusicPlayback(root, state, {seeking:!!seek});
@@ -276,6 +498,10 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
         analysis:state.analysis,audioEnergy:state.analysis?.energy||0,
         preferences:settings.preferences,backgroundScene:backgroundRenderer?.getScene?.()},view.visualizer,{syncClock});
       updateMaterial();
+      // Covers come from the library slices (the snapshot only carries a token),
+      // so they have to be re-applied whenever playback or the library changes —
+      // not only when the whole screen is rebuilt.
+      updateLocalArtwork();
     }
   }
 
@@ -301,6 +527,11 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       surface.querySelector('[data-music-rail] .MusicPanelBody').scrollTop=scroll;
     restoreFocus(focus);
     cancelInactiveCopy();
+    // Panels are rebuilt from markup, which carries the "关闭" default for the
+    // follow-desktop switch; re-apply the live preference so the open panel never
+    // shows a stale label after a panel switch.
+    updateMusicSettings(surface,settings,{getFontLabel});
+    updateFollowNote();
     accountView?.refresh();
   }
 
@@ -326,23 +557,78 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
   function updateLocalArtwork() {
     if(!surface)return;
     // Library artwork leases are revocable; never store them in the native playback snapshot.
-    const covers=new Map(normalizeMusicState({queue:library.localTracks||[]}).queue
+    // Both accounts can be playing: the NAS slice carries `local-` ids too, so the
+    // cover lookup has to look at the account that actually owns the track.
+    // A cover that has been painted once stays known for the session: a single
+    // snapshot arriving without artwork must not blank a row that already had one.
+    const remember=tracks=>{
+      for(const track of tracks||[])
+        if(track&&typeof track.id==='string'&&track.id&&/^https?:\/\//.test(track.artwork||''))
+          knownCovers.set(track.id,track.artwork);
+    };
+    remember(library.nasTracks);remember(library.localTracks);remember(state.queue);remember([state.current]);
+    // The queue and the now-playing track carry their own artwork, so a cover must
+    // resolve even when the active library slice is another account's (a NAS page
+    // showing a locally imported track, and the other way round).
+    const covers=new Map(normalizeMusicState({queue:[
+      ...(library.nasTracks||[]),...(library.localTracks||[]),
+      ...(state.queue||[]),...(state.current?[state.current]:[])]}).queue
       .map(track=>[track.id,track.artwork]));
+    // A row on screen that already decoded is itself a valid source for that track
+    // id: it keeps a cover alive when neither the snapshot nor the library has one.
+    const live=new Map();
+    for(const row of surface.querySelectorAll('[data-music-track-id]')) {
+      const id=row.dataset.musicTrackId;
+      const shown=row.querySelector('[data-music-image]');
+      const source=id&&shown&&shown.naturalWidth>0?imageSource(shown):'';
+      if(source)live.set(id,source);
+    }
+    // The player bar always shows the now-playing cover; the player panel shows the
+    // same track, so its picture is a safe source even when the snapshot's artwork
+    // field is momentarily empty (that emptiness used to blank the panel cover).
+    const barImage=surface.querySelector('.MusicPlayerArtwork [data-music-image]');
+    if(barImage&&barImage.naturalWidth>0&&state.current?.id)
+      live.set(state.current.id,imageSource(barImage));
+    const createImage=()=>{
+      const image=document.createElement('img');
+      image.dataset.musicImage='';image.dataset.musicLocalArtwork='';
+      image.alt='';image.decoding='async';image.draggable=false;
+      return image;
+    };
     const update=(cover,id)=>{
-      if(!cover || !/^local-\d+$/.test(id||''))return;
-      const source=covers.get(id)||'';
+      if(!cover || !id)return;
       let image=cover.querySelector('[data-music-image]');
-      if(!source){image?.remove();return;}
-      if(!image) {
-        image=document.createElement('img');
-        image.dataset.musicImage='';image.alt='';image.decoding='async';image.draggable=false;
-        cover.append(image);
+      // Which track the picture on screen belongs to, and the URL that was requested
+      // for it: a picture that already painted for this track must not be re-pointed
+      // at another URL, because that makes the browser reload it — the visible flicker.
+      const painted=image?.dataset.musicCoverId||'';
+      // Precedence: the blob copy (never revocable, decodes from memory), a cover
+      // already painted on screen for this track, then any lease the snapshot or the
+      // library declares, then a cover this session painted before.
+      const blob=coverBlobs.get(id)||'';
+      const lease=live.get(id)||covers.get(id)||knownCovers.get(id)||'';
+      if(!blob&&lease)requestCoverBlob(id,lease);
+      const source=blob||lease;
+      if(!source) {
+        // Only drop a cover this pass added, and only when it is not the picture of
+        // the track that is still on screen.
+        if(image?.dataset.musicLocalArtwork!==undefined && painted!==id)image.remove();
+        return;
       }
-      if(image.getAttribute('src')!==source){image.hidden=false;image.src=source;}
+      if(!image){image=createImage();cover.append(image);}
+      if(painted===id && image.naturalWidth>0 && !image.hidden)return;
+      if(painted===id && image.dataset.musicCoverSrc===source)return;
+      image.dataset.musicCoverId=id;
+      image.dataset.musicCoverSrc=source;
+      // A different source deserves a fresh set of attempts: the previous URL may be
+      // a revoked lease whose retries can never succeed.
+      image.dataset.musicImageAttempt='0';
+      image.hidden=false;
+      image.src=source;
     };
     for(const cover of surface.querySelectorAll('.MusicPlayerArtwork, .MusicPanelCover'))
       update(cover,state.current?.id);
-    for(const row of surface.querySelectorAll('[data-music-panel="queue"] [data-music-track-id]'))
+    for(const row of surface.querySelectorAll('[data-music-track-id]'))
       update(row.querySelector('.MusicTrackArtwork'),row.dataset.musicTrackId);
   }
 
@@ -389,6 +675,17 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     return true;
   }
 
+  // Only one library page is live at a time. Ask for the one this screen shows:
+  // 本地音乐 always wants imported files, a NAS account wants its own catalog.
+  function ensureLibraryPage() {
+    if (!localLibrary || disposed) return;
+    const scope = view.nav === 'local' ? 'local' : library.nasActive === true ? 'nas' : '';
+    if (!scope) return;
+    const current = localLibrary.state;
+    if (current.pending || current.account === scope) return;
+    localLibrary.page(0, scope);
+  }
+
   function render(change = {}, {syncClock=false}={}) {
     if (disposed) return;
     if(playlistSelection)closePlaylistDialog();
@@ -406,6 +703,7 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     const focus = saveFocus();
     const seekingValue = seek?.dirty ? surface?.querySelector("[data-music-progress]")?.value : null;
     view = {...view, ...change};
+    ensureLibraryPage();
     cancelInactiveCopy();
     const updatedPlayer = view.screen === 'player' && surface?.dataset.screen === 'player' && renderPlayerChrome();
     const updatedHome = view.screen === 'home' && surface?.dataset.screen === 'home' && renderHomeChrome();
@@ -418,20 +716,28 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       surface = root.querySelector("[data-music-root]");
       if (!surface) throw new Error("musicPage must render a data-music-root subtree");
       const placeholder=surface.querySelector('[data-music-background]');
-      if(backgroundCanvas && placeholder)placeholder.replaceWith(backgroundCanvas);
-      else if(placeholder) {
+      // Re-attach the canvas kept from the previous visit (it still holds its last
+      // frame) instead of building a new one that starts out empty.
+      const carried=backgroundCanvas||keptBackground?.canvas||null;
+      if(carried && placeholder) {
+        placeholder.replaceWith(carried);
+        backgroundCanvas=carried;
+        if(!backgroundCanvas.dataset.musicBackgroundId)
+          backgroundCanvas.dataset.musicBackgroundId=backgroundView().media?.id||desktopBackground?.id||'default-forest';
+        createBackgroundRenderer();
+      } else if(placeholder) {
         backgroundCanvas=placeholder;
         backgroundCanvas.dataset.musicBackgroundState='loading';
-        backgroundCanvas.dataset.musicBackgroundId=background.media?.id||'default-forest';
-        backgroundRenderer=createBackground(backgroundCanvas,{media:background.media,defaultMedia:defaultBackground,visible:state.pageVisible && nativeVisible,
-          onReady:media=>{backgroundCanvas.dataset.musicBackgroundState='ready';backgroundCanvas.dataset.musicBackgroundId=media.id;playback();},
-          onError:()=>{
-            backgroundCanvas.dataset.musicBackgroundState='error';
-            backgroundCanvas.dataset.musicBackgroundId=backgroundRenderer?.getScene?.()?.media?.id||
-              background.media?.id||'default-forest';
-            notice('音乐背景加载失败');
-          }});
+        backgroundCanvas.dataset.musicBackgroundId=backgroundView().media?.id||desktopBackground?.id||'default-forest';
+        createBackgroundRenderer();
+        // Safety net: if the host never reports the saved pick, paint the default
+        // rather than leaving the page without any background.
+        if(!backgroundReady())setTimeout(()=>{
+          if(disposed||backgroundReady())return;
+          backgroundWaitExpired=true;playback();
+        },1500);
       }
+      syncBackdropStill();
       const stage = surface.querySelector('[data-music-stage]');
       if (stage) {
         visualizer=createVisualizer(stage,{ensureFont,onError:()=>notice('歌词字体或显示资源加载失败')});
@@ -460,6 +766,7 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       if (progress) progress.value = seekingValue;
     }
     updateMusicSettings(surface,settings,{getFontLabel});
+    updateFollowNote();
     const settingsToggle=surface.querySelector('[data-music-settings-toggle]');
     if(settingsToggle)settingsToggle.hidden=view.panel==='lyrics';
     updateLocalArtwork();
@@ -631,6 +938,14 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     playback();
   }
 
+  // A seek that has already been sent keeps holding the clicked spot even if the
+  // bar loses focus; dropping it there made the bar jump back to the old position
+  // and then jump forward again when the seek landed.
+  function releaseSeek() {
+    if (seek && seek.target !== undefined) return;
+    cancelSeek();
+  }
+
   function startSeek(element) {
     if (!canSeek() || element.disabled) return;
     cancelledSeek = false;
@@ -652,7 +967,7 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       return;
     }
     closeVisualizerPickerOutside(event);
-    const button = target.closest("[data-music-action], [data-music-quality-trigger], [data-music-quality-option], [data-music-rail-tab], [data-music-rail-playlist], [data-music-nav], [data-music-playlist], [data-music-playlist-group], [data-music-panel-tab], [data-music-setting], [data-music-color-reset], [data-music-sonnet-reset], [data-music-background-action], [data-music-background-trigger], [data-music-visualizer-trigger], [data-music-visualizer], [data-music-cover-copy], [data-music-effect-trigger], [data-music-effect], [data-music-font-trigger], [data-music-font-close], [data-music-font-family]");
+    const button = target.closest("[data-music-action], [data-music-quality-trigger], [data-music-quality-option], [data-music-rail-tab], [data-music-rail-playlist], [data-music-nav], [data-music-playlist], [data-music-playlist-group], [data-music-panel-tab], [data-music-setting], [data-music-color-reset], [data-music-sonnet-reset], [data-music-background-action], [data-music-background-trigger], [data-music-background-follow], [data-music-visualizer-trigger], [data-music-visualizer], [data-music-cover-copy], [data-music-effect-trigger], [data-music-effect], [data-music-font-trigger], [data-music-font-close], [data-music-font-family]");
     if (!owned(button) || button.disabled || button.getAttribute("aria-disabled") === "true") return;
     const started = pressed || identity(button);
     pressed = null;
@@ -705,6 +1020,14 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       setMusicBackgroundPickerOpen(surface,button.getAttribute('aria-expanded')!=='true');
       return;
     }
+    if(button.matches('[data-music-background-follow]')) {
+      const next=settings.preferences?.followDesktopWallpaper!==true;
+      // Optimistic: the switch must answer the click, not wait for the round trip.
+      settings={...settings,preferences:{...settings.preferences,followDesktopWallpaper:next}};
+      updateFollowNote();playback();
+      onPreferenceCommit?.({followDesktopWallpaper:next});
+      return;
+    }
     if(button.dataset.musicBackgroundAction==='gallery') {
       setMusicBackgroundPickerOpen(surface,false);
       surface.querySelector('[data-music-background-trigger]')?.focus({preventScroll:true});
@@ -749,11 +1072,11 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       onPreferenceCommit?.({sonnetColors:{[button.dataset.musicSonnetReset]:'#ffffff'}});return;
     }
     if (button.dataset.musicNav !== undefined) {
+      const nasSource=library.nasActive===true&&button.dataset.musicNav!=='local';
       const action={recommendations:'home',albums:'explore',favorites:'favorites',recent:'recent'}[button.dataset.musicNav];
-      if(action&&library.signedIn&&online&&!online.request(action))return;
+      if(!nasSource&&action&&library.signedIn&&online&&!online.request(action))return;
       if (NAVS.includes(button.dataset.musicNav)) render({nav:button.dataset.musicNav, screen:"home", panel:"",
         playlistId:"",query:"",search:"",listQuery:"",listSearchOpen:false});
-      if(button.dataset.musicNav==='local')localLibrary?.load();
       return;
     }
     if(button.dataset.musicPlaylist !== undefined) {
@@ -782,7 +1105,8 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     else if(action==='rail-pin')refreshPanels({railPinned:!view.railPinned});
     else if(action==='rail-clear-search')refreshPanels({railQuery:'',railSearch:false});
     else if(action==='rail-refresh') {
-      if(!library.busy){view={...view,railPlaylist:''};online?.refresh();}
+      // A NAS account refreshes its Audio Station catalog; playlists stay its own.
+      if(!library.busy){view={...view,railPlaylist:''};if(library.nasActive===true)nas?.refresh();else online?.refresh();}
     }
     else if(action==='online-play') {
       if(rowId&&online?.request('play',{id:rowId}))render({screen:'player'});
@@ -791,10 +1115,13 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     } else if(action==='local-enqueue'&&rowId)localLibrary?.enqueue(rowId,false);
     else if(action==='local-next'&&rowId)localLibrary?.enqueue(rowId,true);
     else if(action==='local-remove'&&rowId)localLibrary?.remove(rowId);
-    else if(action==='local-retry')localLibrary?.load();
+    else if(action==='local-retry')localLibrary?.page(0,library.nasActive===true&&view.nav!=='local'?'nas':'local');
+    // Recheck local files now (a drive mounted after startup becomes playable).
+    else if(action==='local-sync')localLibrary?.revalidate();
+    else if(action==='nas-album')render({listQuery:button.dataset.musicAlbum||'',listSearchOpen:false});
     else if(action==='local-previous'||action==='local-more') {
-      const {offset=0,limit=50}=localLibrary?.state||{};
-      localLibrary?.page(Math.max(0,offset+(action==='local-more'?limit:-limit)));
+      const {offset=0,limit=50,account=''}=localLibrary?.state||{};
+      localLibrary?.page(Math.max(0,offset+(action==='local-more'?limit:-limit)),account);
     } else if(action==='online-retry')online?.retry();
     else if(action==='account-home') {
       render({screen:'home',panel:'',nav:'recommendations',playlistId:'',query:'',search:'',listQuery:'',listSearchOpen:false});
@@ -836,7 +1163,14 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       }
     }
     else if (action === "close-panel") closePanel();
-    else if (action === "import-local") surface.querySelector("[data-music-file-input]")?.click();
+    else if (action === "import-local" || action === "import-folder") {
+      if (typeof onImportFolder === "function") { if (onImportFolder() === false) notice(IMPORT_FAILED); }
+      else surface.querySelector("[data-music-file-input]")?.click();
+    }
+    else if (action === "import-files") {
+      if (typeof onImportFiles === "function") { if (onImportFiles() === false) notice(IMPORT_FAILED); }
+      else surface.querySelector("[data-music-file-input]")?.click();
+    }
     else if (action === "clear-search") {
       if(view.search&&library.signedIn&&online&&view.nav!=='local') {
         const collection=(library.playlists||[]).concat(library.recommendations||[])
@@ -918,7 +1252,9 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       const started = seek || identity(target), position = Number(target.value);
       if (!cancelledSeek && canSeek() && !target.disabled && Number.isFinite(position) && position >= 0)
         command("seek", {position:Math.min(position, state.timeline.duration)}, started);
-      seek = null;
+      // Keep holding the clicked spot until playback actually reports being there,
+      // otherwise the bar snaps back to the old time before the seek lands.
+      if (seek) { seek.dirty = false; seek.target = position; seek.expire = Date.now() + 4000; }
       playback();
     }
   }
@@ -939,7 +1275,10 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     if(composing)return;
     const query = target.querySelector("[data-music-search]")?.value || "";
     if(!query.trim())return;
-    if(library.signedIn&&online&&!online.request('search',{query:query.trim()},null,false,true))return;
+    // With a NAS account the search filters the account's own songs; no online
+    // provider request may replace them.
+    const nasSource=library.nasActive===true&&view.nav!=='local';
+    if(!nasSource&&library.signedIn&&online&&!online.request('search',{query:query.trim()},null,false,true))return;
     render({query, search:query.trim(), screen:"home", panel:""});
   }
 
@@ -1084,17 +1423,22 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     pointerup(event) {
       const target = targetOf(event);
       if (!owned(target) || !seek) return;
-      if (!seek.dirty) { seek = null; playback(); return; }
+      // A plain click already committed through change; keep holding that spot.
+      if (!seek.dirty) { if (seek.target === undefined) seek = null; playback(); return; }
       // A dragged range normally commits through change. If that never
       // arrives (input re-rendered, focus stolen), commit here once.
       const pending = seek;
       setTimeout(() => {
         if (seek !== pending || disposed) return;
+        // change already committed (and set the target): committing again would
+        // restart the same seek and make the bar hop back and forth.
+        if (pending.target !== undefined) return;
         const input = surface?.querySelector("[data-music-progress]");
         const position = Number(input?.value);
         if (!cancelledSeek && canSeek() && input && !input.disabled && Number.isFinite(position) && position >= 0)
           command("seek", {position:Math.min(position, state.timeline.duration)}, pending);
-        seek = null;
+        // Same as the change handler: hold the spot instead of snapping back.
+        pending.dirty = false; pending.target = position; pending.expire = Date.now() + 4000;
         playback();
       }, 0);
     },
@@ -1102,7 +1446,7 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     focusout(event) {
       const target = targetOf(event);
       if (!owned(target)) return;
-      if (target.matches("[data-music-progress]") || !owned(event.relatedTarget)) cancelSeek();
+      if (target.matches("[data-music-progress]") || !owned(event.relatedTarget)) releaseSeek();
       if (!owned(event.relatedTarget)) pressed = null;
       keySeek = null;
     },
@@ -1122,14 +1466,74 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     },
   };
 
+  // A cover can fail for a moment — the host may still be publishing the lease, the
+  // loopback server can be momentarily busy, or a lease was revoked and published
+  // again under the same URL. Hiding it for good is exactly why a cover
+  // "disappeared until you switched screens", so keep probing instead.
   const imageError = event => {
     const image = targetOf(event);
-    if (owned(image) && image.matches('[data-music-image]')) image.hidden = true;
+    if (!owned(image) || !image.matches('[data-music-image]')) return;
+    const source = imageSource(image);
+    if (!source) { image.hidden = true; return; }
+    if (source.startsWith('data:')) { image.hidden = true; return; }
+    const id = coverIdOf(image, state.current);
+    const blob = id ? coverBlobs.get(id) || '' : '';
+    // Re-requesting a revoked lease can never succeed under the same token, so a
+    // copy that is on hand wins over any retry of this URL.
+    if (blob && blob !== source) {
+      image.dataset.musicImageAttempt = '0';
+      image.hidden = false;
+      image.src = blob;
+      return;
+    }
+    // The copy itself failed (it was revoked by the cache limit): forget it and let
+    // the next pass take the lease again instead of hiding the cover for good.
+    if (blob && blob === source) {
+      coverBlobs.delete(id);
+      coverRequests.delete(id);
+      URL.revokeObjectURL(blob);
+      image.hidden = true;
+      setTimeout(() => { if (image.isConnected && !disposed) updateLocalArtwork(); }, 0);
+      return;
+    }
+    const attempt = Number(image.dataset.musicImageAttempt || 0);
+    if (attempt >= 48) { image.hidden = true; return; }
+    image.dataset.musicImageAttempt = String(attempt + 1);
+    // Fast rounds first (a transient blip), then a slow probe that keeps a cover
+    // recoverable while the row stays on screen.
+    image.hidden = attempt >= 6;
+    setTimeout(() => {
+      if (!image.isConnected) return;
+      // The slow probe stays hidden; only a successful load brings it back.
+      if (attempt < 6) image.hidden = false;
+      // The fragment keeps the same request path but forces a fresh load.
+      image.src = `${source}#${attempt + 1}`;
+    }, attempt >= 6 ? 10000 : Math.min(4000, 250 * 2 ** attempt));
+  };
+  const imageLoaded = event => {
+    const image = targetOf(event);
+    if (!owned(image) || !image.matches('[data-music-image]')) return;
+    image.dataset.musicImageAttempt = '0';
+    image.hidden = false;
+    // Remember what actually painted, per track id: a later rebuild that arrives
+    // without artwork (or one that removes the panel cover) can put it back, and the
+    // blob copy makes it survive a revoked lease.
+    const id = coverIdOf(image, state.current);
+    const source = imageSource(image);
+    if (id && /^https?:\/\//.test(source)) {
+      knownCovers.set(id, source);
+      requestCoverBlob(id, source);
+    }
   };
 
+  // A cover copied into a blob can be painted straight away; that is the swap
+  // that keeps rows covered without any network round trip.
+  coverBlobArrived=()=>{if(!disposed)updateLocalArtwork();};
+
   render();
-  accountView=mountMusicProviderAccountView(root,providerAccount,{onSelect:provider=>online?.select(provider),
-    onSync:()=>online?.refresh()});
+  accountView=mountMusicProviderAccountView(root,providerAccount,{onSelect:provider=>{online?.select(provider);onNasSource?.(false);},
+    onSync:()=>online?.refresh(),nas,onNasSource:value=>onNasSource?.(value),
+    sourceNas:library.nasActive===true});
   function canLoadMore(target) {
     return !disposed&&owned(target)&&!document.hidden&&nativeVisible&&state.pageVisible&&
       library.signedIn&&!library.loading&&!library.busy&&!library.error&&library.more&&
@@ -1152,17 +1556,24 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
 
   root.addEventListener('scroll',loadMoreOnScroll,true);
   root.addEventListener('error', imageError, true);
+  root.addEventListener('load', imageLoaded, true);
   for (const [name, handler] of Object.entries(handlers)) root.addEventListener(name, handler);
   document.addEventListener('pointerdown',closeVisualizerPickerOutside);
   document.addEventListener('scroll',positionFloatingMenus,true);
   document.defaultView.addEventListener('resize',positionFloatingMenus);
   document.addEventListener('visibilitychange',documentVisibility);
+  // A background compositor that outlives this page still reports into whichever
+  // page is mounted now.
+  backgroundHost={painted:()=>playback(),failed:()=>notice('音乐背景加载失败')};
   return {
     navigate(next) {if(!disposed)render(next);},
     updateDefaultBackground(media) {
       if(disposed)return;
       defaultBackground=media;
-      backgroundRenderer?.update({defaultMedia:defaultBackground,visible:state.pageVisible&&nativeVisible});
+      updateFollowNote();
+      updateBackgroundName();
+      if(backgroundReady())
+        backgroundRenderer?.update({...backgroundView(),visible:state.pageVisible&&nativeVisible});
     },
     updateDesktopControls() {
       if(disposed||view.screen!=='desktop')return;
@@ -1190,6 +1601,7 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
         if(view.nav!=='local')view={...view,nav:'recommendations',playlistId:'',query:'',search:'',listQuery:'',listSearchOpen:false};
       }
       library=next;
+      accountView?.setSourceNas?.(library.nasActive===true);
       fillVisibleList();
       if(view.screen==='home')render();
       else {
@@ -1210,11 +1622,16 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     updatePreferences(next) {
       if(disposed)return;
       const changed=!sameMusicPreferences(settings.preferences,next.preferences);
+      // The first preferences reply decides between "own pick" and "follow the
+      // desktop wallpaper", so the background has to repaint even when nothing
+      // else in the object moved.
+      const decided=settings.loaded!==true&&next.loaded===true;
       settings=next;
       if(next.loaded)view.visualizer=resolveMusicVisualizer(next.preferences.mode);
       updateMusicSettings(surface,next,{getFontLabel});
+      updateFollowNote();
       if(!next.loaded)fontPicker.close(false);
-      if(changed)playback();
+      if(changed||decided)playback();
     },
     updateBackground(next) {
       if(disposed)return;
@@ -1222,9 +1639,32 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       updateMusicBackground(surface,background);
       const canvas=surface.querySelector('[data-music-background]');
       if(canvas){canvas.dataset.musicBackgroundState='loading';canvas.dataset.musicBackgroundId=background.media?.id||'default-forest';}
-      backgroundRenderer?.update({media:background.media,defaultMedia:defaultBackground,visible:state.pageVisible && nativeVisible});
+      updateFollowNote();
+      createBackgroundRenderer();
+      // The wallpaper may only become known after the page mounted; the still that
+      // hides the canvas' empty frames has to follow it.
+      syncBackdropStill();
+      // Never hand the compositor a stand-in while the real pick is unknown: the
+      // seed frame (or an empty canvas) has to survive until then.
+      if(backgroundReady())
+        backgroundRenderer?.update({...backgroundView(),visible:state.pageVisible && nativeVisible});
     },
-    setVisible(visible) {nativeVisible=visible===true;if(!nativeVisible){fontPicker.close(false);closePlaylistDialog();setMusicBackgroundPickerOpen(surface,false);setQualityMenuOpen(surface,false);setVolumeMenuOpen(surface,false);}wallpaperGallery.setVisible(nativeVisible);accountView?.setVisible(nativeVisible);playback();},
+    updateDesktopWallpaper(media) {
+      if(disposed)return;
+      const next=media&&typeof media.url==='string'&&media.url?media:null;
+      // The lease URL changes whenever native re-serves the file, so compare it
+      // too; otherwise follow mode keeps playing an expired stream.
+      if(next?.url===desktopBackground?.url&&next?.media?.url===desktopBackground?.media?.url)return;
+      desktopBackground=next;
+      updateFollowNote();
+      // Only the painted background changes; the saved pick stays untouched.
+      if(settings.preferences?.followDesktopWallpaper===true||!next) {
+        createBackgroundRenderer();
+        if(backgroundReady())
+          backgroundRenderer?.update({...backgroundView(),visible:state.pageVisible&&nativeVisible});
+      }
+    },
+    setVisible(visible) {nativeVisible=visible===true;if(!nativeVisible){fontPicker.close(false);closePlaylistDialog();setMusicBackgroundPickerOpen(surface,false);setQualityMenuOpen(surface,false);setVolumeMenuOpen(surface,false);}wallpaperGallery.setVisible(nativeVisible);accountView?.setVisible(nativeVisible);if(nativeVisible&&refreshDesktopBackground())updateFollowNote();playback();},
     update(next,{syncClock=true}={}) {
       if (disposed) return;
       const previous = state;
@@ -1235,6 +1675,12 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       else accountView?.setVisible(nativeVisible);
       if(copyOperation && !isCurrent(copyOperation))cancelCopy();
       if (seek && (!isCurrent(seek) || !canSeek())) { seek = null; cancelledSeek = true; }
+      // Release a committed seek once the player is actually near the clicked spot
+      // (or after the grace window), so the bar goes back to being state driven.
+      if (seek && seek.target !== undefined) {
+        const drift = Math.abs((state.timeline.position || 0) - seek.target);
+        if (drift <= 1.5 || Date.now() > seek.expire) { seek = null; cancelledSeek = false; }
+      }
       if (keySeek && (!isCurrent(keySeek) || !canSeek())) keySeek.cancelled = true;
       if (!sameStructure(previous, state)) render({}, {syncClock});
       else playback({syncClock});
@@ -1242,6 +1688,7 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
     dispose() {
       if (disposed) return;
       disposed = true;
+      coverBlobArrived = null;
       setQualityMenuOpen(surface,false);setVolumeMenuOpen(surface,false);
       closePlaylistDialog();
       fontPicker.close(false);
@@ -1251,7 +1698,15 @@ export function mountMusicView(root, {snapshot = initialMusicState(), viewState,
       visualizer?.dispose();visualizer=null;
       effects?.dispose();effects=null;
       clearMaterial();
-      backgroundRenderer?.dispose();backgroundRenderer=null;backgroundCanvas=null;
+      // Keep the canvas and its compositor: the frame it holds is the only way the
+      // next visit can open on the wallpaper instead of an empty canvas. It is
+      // detached, not destroyed, and adopted again by the next mount.
+      if(backgroundRenderer&&backgroundCanvas){
+        backgroundRenderer.update({visible:false});
+        keptBackground={canvas:backgroundCanvas,renderer:backgroundRenderer};
+      }else backgroundRenderer?.dispose();
+      backgroundRenderer=null;backgroundCanvas=null;
+      backgroundHost=null;
       root.removeEventListener('error', imageError, true);
       root.removeEventListener('scroll',loadMoreOnScroll,true);
       for (const [name, handler] of Object.entries(handlers)) root.removeEventListener(name, handler);

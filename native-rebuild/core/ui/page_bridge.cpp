@@ -2,6 +2,7 @@
 #include "core/dock/dock_model.h"
 #include "core/dynamic_island/expanded_widgets.h"
 #include "core/organizer/organizer_model.h"
+#include <cmath>
 
 namespace lume::ui {
 namespace {
@@ -65,6 +66,86 @@ std::optional<OrganizerRenamePageCommand> ParseOrganizerRenamePageJson(std::wstr
     } catch (...) { return {}; }
 }
 
+std::optional<WeatherPlacePageCommand> ParseWeatherPlacePageJson(std::wstring_view json) noexcept {
+    constexpr std::wstring_view prefix = L"\"v1|weather|place|";
+    constexpr std::size_t maxCoordinateLength = 16;
+    constexpr std::size_t maxTimezoneLength = 64;
+    constexpr std::size_t maxNameBytes = 120, maxHexLength = 2 * maxNameBytes;
+    if (json.size() <= prefix.size() || json.size() > prefix.size() + 2 * maxCoordinateLength +
+        maxTimezoneLength + maxHexLength + 4 || json.substr(0, prefix.size()) != prefix || json.back() != L'"')
+        return {};
+    const auto payload = json.substr(prefix.size(), json.size() - prefix.size() - 1);
+    std::size_t bars[3]{};
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < payload.size(); ++i) {
+        if (payload[i] != L'|') continue;
+        if (count == 3) return {};
+        bars[count++] = i;
+    }
+    if (count != 3) return {};
+    const auto number = [](std::wstring_view text) -> std::optional<double> {
+        if (text.empty() || text.size() > 16) return {};
+        std::string narrow;
+        for (const auto c : text) {
+            if (c == L'\0' || static_cast<unsigned int>(c) > 127) return {};
+            if (!((c >= L'0' && c <= L'9') || c == L'-' || c == L'+' || c == L'.')) return {};
+            narrow.push_back(static_cast<char>(c));
+        }
+        try {
+            std::size_t used = 0;
+            const double value = std::stod(narrow, &used);
+            if (used != narrow.size() || !std::isfinite(value)) return {};
+            return value;
+        } catch (...) { return {}; }
+    };
+    const auto hexDigit = [](wchar_t c) {
+        if (c >= L'0' && c <= L'9') return static_cast<int>(c - L'0');
+        if (c >= L'a' && c <= L'f') return static_cast<int>(c - L'a' + 10);
+        return -1;
+    };
+    try {
+        WeatherPlacePageCommand command;
+        const auto latitude = number(payload.substr(0, bars[0]));
+        const auto longitude = number(payload.substr(bars[0] + 1, bars[1] - bars[0] - 1));
+        if (!latitude || !longitude) return {};
+        if (std::abs(*latitude) > 90 || std::abs(*longitude) > 180) return {};
+        command.latitude = *latitude;
+        command.longitude = *longitude;
+        const auto zone = payload.substr(bars[1] + 1, bars[2] - bars[1] - 1);
+        if (zone.empty() || zone.size() > maxTimezoneLength) return {};
+        for (const auto c : zone) {
+            if (!((c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') ||
+                c == L'/' || c == L'_' || c == L'-' || c == L'+' || c == L'.')) return {};
+            command.timezone.push_back(static_cast<char>(c));
+        }
+        const auto hex = payload.substr(bars[2] + 1);
+        if (hex.empty() || hex.size() > maxHexLength || hex.size() % 2 != 0) return {};
+        command.name.reserve(hex.size() / 2);
+        for (std::size_t i = 0; i < hex.size(); i += 2) {
+            const int high = hexDigit(hex[i]), low = hexDigit(hex[i + 1]);
+            if (high < 0 || low < 0) return {};
+            command.name.push_back(static_cast<char>((high << 4) | low));
+        }
+        // The name must be well-formed UTF-8 without control characters; the
+        // session validates length and the rest of the place before saving.
+        std::size_t i = 0;
+        while (i < command.name.size()) {
+            const auto c = static_cast<unsigned char>(command.name[i]);
+            std::size_t extra = 0;
+            if (c < 0x80) { if (c < 0x20 || c == 0x7f) return {}; }
+            else if ((c & 0xe0) == 0xc0) extra = 1;
+            else if ((c & 0xf0) == 0xe0) extra = 2;
+            else if ((c & 0xf8) == 0xf0) extra = 3;
+            else return {};
+            if (i + extra >= command.name.size() && extra) return {};
+            for (std::size_t j = 1; j <= extra; ++j)
+                if ((static_cast<unsigned char>(command.name[i + j]) & 0xc0) != 0x80) return {};
+            i += extra + 1;
+        }
+        return command;
+    } catch (...) { return {}; }
+}
+
 PageCommand ParsePageCommand(std::wstring_view message) noexcept {
     // The longest supported v1 message bounds work before any character access.
     constexpr std::wstring_view longestMessage = L"v1|dynamicIsland|calendarStyle|chinese-almanac";
@@ -103,6 +184,7 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
         {L"v1|countdown|style|",1,3,PageCommand::CountdownStyleFirst},
         {L"v1|countdown|instance|",1,16,PageCommand::CountdownInstanceFirst},
         {L"v1|countdown|date|",0,2932896,PageCommand::CountdownDateFirst},
+        {L"v1|countdown|lunarDate|",101,1230,PageCommand::CountdownLunarDateFirst},
         {L"v1|moments|style|",1,2,PageCommand::MomentsStyleFirst},
         {L"v1|moments|interval|",3,600,PageCommand::MomentsIntervalFirst},
         {L"v1|moments|remove|",1,60,PageCommand::MomentsRemoveFirst},
@@ -225,6 +307,8 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
         {L"v1|window|dropzone-none", PageCommand::WallpaperDropZoneNone},
         {L"v1|wallpaper|dropFiles", PageCommand::WallpaperDropFiles},
         {L"v1|music|dropFiles", PageCommand::MusicDropFiles},
+        {L"v1|window|music-import-folder", PageCommand::MusicImportFolder},
+        {L"v1|window|music-import-files", PageCommand::MusicImportFiles},
         {L"v1|clock|enabled|true", PageCommand::ClockEnable},
         {L"v1|clock|enabled|false", PageCommand::ClockDisable},
         {L"v1|clock|style|welfare", PageCommand::ClockWelfare},
@@ -352,6 +436,8 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
         {L"v1|countdown|yearly|false", PageCommand::CountdownYearlyOff},
         {L"v1|countdown|mode|up", PageCommand::CountdownCountUpOn},
         {L"v1|countdown|mode|down", PageCommand::CountdownCountUpOff},
+        {L"v1|countdown|lunar|true", PageCommand::CountdownLunarOn},
+        {L"v1|countdown|lunar|false", PageCommand::CountdownLunarOff},
         {L"v1|countdown|edit", PageCommand::CountdownEdit},
         {L"v1|countdown|color", PageCommand::CountdownColor},
         {L"v1|countdown|accent", PageCommand::CountdownAccent},

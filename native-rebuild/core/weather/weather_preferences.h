@@ -7,6 +7,8 @@ inline constexpr widget::Limits WindowLimits{400,190,320,152,720,720};
 struct Preferences {
     widget::Preferences window=widget::Defaults(WindowLimits);
     std::string city="auto";
+    // Set when city is CustomCityId: the place the user typed into the settings page.
+    std::optional<weather::Location> place;
     int style=1;  // 1 to 4, 样式一 to 样式四.
 };
 bool DecodePreferences(const std::string&,Preferences&);

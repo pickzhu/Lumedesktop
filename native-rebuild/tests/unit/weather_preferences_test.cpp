@@ -35,6 +35,21 @@ int main(){
     Expect(!weather::DecodePreferences(text,read),"nested duplicate rejected");
     p.city="invalid";
     Expect(!weather::EncodePreferences(p,text),"unknown city rejected");
+    {
+        // A hand-entered place travels with the custom city and must survive a
+        // roundtrip; custom without a place and place without custom are invalid.
+        weather::Preferences custom;custom.city=weather::CustomCityId;
+        custom.place=weather::Location{23.1291,113.2644,"天河区","Asia/Shanghai"};
+        Expect(weather::EncodePreferences(custom,text)&&weather::DecodePreferences(text,read)&&
+            read.city==weather::CustomCityId&&read.place&&read.place->name=="天河区"&&
+            read.place->timezone=="Asia/Shanghai"&&read.place->latitude>23.12&&read.place->latitude<23.13,
+            "custom place roundtrip");
+        custom.place.reset();Expect(!weather::EncodePreferences(custom,text),"custom city without place rejected");
+        weather::Preferences stray;stray.city="beijing";stray.place=weather::Location{23.1,113.2,"天河","Asia/Shanghai"};
+        Expect(!weather::EncodePreferences(stray,text),"place without custom city rejected");
+        custom.city=weather::CustomCityId;custom.place=weather::Location{95.0,113.2,"天河","Asia/Shanghai"};
+        Expect(!weather::EncodePreferences(custom,text),"out-of-range latitude rejected");
+    }
     Expect(!weather::DecodePreferences(std::string(9000,' '),read),"bounded settings");
     Files files;weather::PreferencesStore store(files);
     Expect(store.Load("weather").state==widget::LoadState::Fresh,"fresh file");

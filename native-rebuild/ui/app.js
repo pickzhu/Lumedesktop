@@ -34,6 +34,7 @@ import {islandStatus,syncIslandControls,validIslandHoverDelay,previewIslandHover
 import {createComponentSettingsController} from './component-settings.js';
 import {createComponentSettingsCommands} from './component-settings-commands.js';
 import {mountOrganizerTitleEditor} from './organizer.js';
+import {openWeatherPlaceSearch,mountWeatherPlaceSearch} from './weather.js';
 import {islandStyleWidgets} from './island-styles.js';
 import {mountExpandedWidgetPicker} from './expanded-widgets.js';
 import {mountTodoBoards} from './todo-board.js';
@@ -161,7 +162,11 @@ const componentCommands=createComponentSettingsCommands({getState:()=>state,requ
   send:(...command)=>bridge.send(...command),showNotice,resetGlass:component=>glass.reset(component)});
 const unmountOrganizerTitleEditor=mountOrganizerTitleEditor(content,{getState:()=>state,
   save:(collectionId,title)=>request('organizer','rename',collectionId,title)});
-const unmountSelect=mountSettingsSelect(content,(id,value)=>componentCommands.select(id,value));
+const unmountSelect=mountSettingsSelect(content,(id,value)=>{
+  if(id==='weather-city'&&value==='custom'){openWeatherPlaceSearch(content);return;}
+  componentCommands.select(id,value);
+});
+const unmountWeatherPlace=mountWeatherPlaceSearch(content,{send:(...command)=>bridge.send(...command),showNotice});
 const unmountChoice=mountSettingsChoice(content);
 const radialShortcut=mountRadialShortcut(content,{
   getState:()=>state,onShortcut:code=>request('radial','shortcut',code),
@@ -285,7 +290,44 @@ function ensureMusicDesktopController() {
 }
 // Music immersive mode tucks the window bar away like fullscreen does, only on the music page.
 let musicImmersive=false;
+// Wallpaper id Lume is currently drawing, kept even when no cover resolves.
+let lastDesktopWallpaperId="";
 function syncTitlebarImmersive() {titlebar.setImmersive(state.view==="music"&&musicImmersive);}
+// The music page can mirror the wallpaper Lume is applying right now. Only an
+// active display counts: a saved preference with no player running is not a
+// desktop Lume is drawing, so callers fall back to the page's own background.
+function desktopWallpaperBackground() {
+  const wallpaper=state?.wallpaper;
+  const displays=Array.isArray(wallpaper?.displays)?wallpaper.displays:[];
+  const active=displays.find(display=>display && typeof display.wallpaperId==="string" && display.wallpaperId &&
+    (display.state==="playing" || display.state==="paused"));
+  // Remembered even when the cover is missing, so the music panel can name the
+  // wallpaper it failed to mirror instead of saying "no wallpaper set".
+  lastDesktopWallpaperId=active?active.wallpaperId:"";
+  if(!active)return null;
+  const entries=[...(wallpaper.catalog||[]),...(wallpaper.library||[])].filter(entry=>entry && typeof entry.id==="string");
+  // Catalog pages arrive in slices and the applied item can sit on a page that
+  // never reached this client, so match defensively instead of by strict id.
+  const wanted=active.wallpaperId.trim().toLowerCase();
+  const item=entries.find(entry=>entry.id===active.wallpaperId) ||
+    entries.find(entry=>entry.id.trim().toLowerCase()===wanted);
+  // The background layer paints a still, so a wide hero cover beats the small
+  // grid thumbnail; the video file itself is never a candidate.
+  const covers=item?[item.heroThumbnail,item.heroThumbnailUrl,item.previewUrl,item.thumbnail,item.url]:[];
+  const url=covers.map(source=>wallpaperAssetPreferredUrl(source))
+    // The background layer paints a still, so only an image cover qualifies.
+    .find(candidate=>/^https:\/\/[^/]+\/.+\.(?:jpe?g|png|webp|gif)$/i.test(candidate)) || "";
+  // The applied wallpaper itself, when native is already serving its decrypted
+  // media through the loopback server (that lease is kept alive for every
+  // running display). This is what makes "跟随当前桌面" move instead of freeze:
+  // the music layer plays the very same stream the desktop player is showing.
+  const lease=/^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{64}\/media\.(mp4|webm|mov|m4v|jpg|jpeg|png|webp|gif|bmp|avif)$/i
+    .exec(typeof item?.url==="string"?item.url:"");
+  const media=lease?{url:item.url,kind:item.kind==="image"?"image":"video",extension:lease[1].toLowerCase()}:null;
+  if(!url&&!media)return null;
+  const title=(item?.title||active.name||"").trim();
+  return {url,name:title,id:active.wallpaperId,media};
+}
 function loadMusicRuntime() {
   if (musicRuntime) return Promise.resolve(musicRuntime);
   if (!musicRuntimePromise) {
@@ -293,6 +335,8 @@ function loadMusicRuntime() {
       const runtime=createMusicRuntime({
         bridge,content,showNotice,translate:t,
         syncDesktopControls:syncMusicDesktopState,onExitFullscreen:exitMusicFullscreen,
+        getDesktopWallpaper:desktopWallpaperBackground,
+        getDesktopWallpaperId:()=>lastDesktopWallpaperId,
         onImmersiveChange:value=>{musicImmersive=value;syncTitlebarImmersive();},
         initialDesktopState:musicDesktopState,initialViewState:musicViewState,
       });
@@ -309,6 +353,7 @@ function openMusicDesktopSettings() {
 }
 function openMusicPage() {
   if (musicRuntime) {
+    musicRuntime.updateDesktopWallpaper(desktopWallpaperBackground());
     musicRuntime.render(musicState);
     updateVisibility();
     return Promise.resolve(true);
@@ -442,6 +487,7 @@ function dispatch(event) {
     if (feedback && !["wallpaperLocal","wallpaperOfficial","wallpaperDetail"].includes(state.view)) showNotice(feedback);
     updateVisibility();
     if (event.type==="host" && event.message.type==="wallpaper-state") continueWallpaperPreview();
+    musicRuntime?.updateDesktopWallpaper(desktopWallpaperBackground());
     ensureWallpaperCatalog();
   } else if (event.type === "carousel" && state.view === "home") {
     updateHomeCarousel(content, state);
@@ -767,6 +813,7 @@ function wallpaperAction(button) {
     requestWallpaper(action,{display:button.dataset.wallpaperDisplay || state.wallpaperDisplay});
   }
   else if (action==="pauseFullscreen") requestWallpaper(action,{value:!state.wallpaper.pauseFullscreen});
+  else if (action==="weatherFollow") requestWallpaper(action,{value:!state.wallpaper.weatherFollow});
   else if (["refresh","import","stopAll","cancel"].includes(action)) requestWallpaper(action);
 }
 function request(scope, key, ...values) {

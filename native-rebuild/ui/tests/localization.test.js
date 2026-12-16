@@ -253,7 +253,7 @@ test("language round trips restore every captured page and leave user data untou
     assert.equal(render(), chinese, name);
   }
   setLanguage("en");
-  assert.doesNotMatch(weatherPage(state), /weather-city/);
+  assert.match(weatherPage(state), /weather-city/);
   assert.deepEqual(weatherCities, cities);
   assert.deepEqual(state, before);
 });
@@ -613,7 +613,7 @@ test("running component DOM retains language through pending, error and confirme
           assert.equal(control.querySelector("span").textContent,
             selected.firstChild.textContent, `${scope}: trigger and menu keep the same language`);
         }
-        if (scope === "weather") assert.equal(root.querySelector("#weather-city"), null);
+        if (scope === "weather") assert.equal(root.querySelector("#weather-city span").textContent, english ? "Shanghai" : "上海");
         if (scope === "clock") assert.equal(root.querySelector("#clock-style span").textContent, english ? "Style 2" : "样式二");
         if (scope === "calendar") assert.equal(root.querySelector("#calendar-theme span").textContent, english ? "Spacious" : "舒展");
         if (scope === "minimize") assert.equal(root.querySelector("#minimize-engine span").textContent, english ? "Modern" : "现代样式");

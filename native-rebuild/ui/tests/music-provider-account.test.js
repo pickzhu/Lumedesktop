@@ -367,8 +367,9 @@ test('modal traps focus, escapes to opener, never displays raw QR text, and drop
   f.controller.receive(message(1,{qq:pending(f.request())}));
   await Promise.resolve();
   assert.equal(f.root.textContent.includes('LUME-TEST-ONLY'),false);
-  assert.equal(f.find('dialog').querySelector('a,iframe,input'),null);
-  f.find('[data-provider-select="qishui"]').focus();f.key('Tab');
+  // The NAS pane keeps its own credential fields, hidden until that row is chosen.
+  assert.equal([...f.find('dialog').querySelectorAll('a,iframe,input')].filter(node=>!node.closest('[data-nas-pane]')).length,0);
+  f.find('[data-provider-select="nas"]').focus();f.key('Tab');
   assert.equal(f.dom.window.document.activeElement,f.find('[data-provider-close]'));
   f.key('Escape');
   assert.equal(f.dom.window.document.querySelector('dialog'),null);
@@ -519,7 +520,7 @@ test('one account window keeps every signed-in platform available without relogi
   assert.equal(f.controller.receive(message(1,signed)),true);
   f.find('[data-music-provider-open]').click();
   selected.length=0;
-  assert.equal(f.find('dialog').querySelectorAll('[data-provider-select]').length,4);
+  assert.equal(f.find('dialog').querySelectorAll('[data-provider-select]').length,MUSIC_PROVIDERS.length+1,'four platforms plus the NAS row');
   assert.equal(f.find('dialog').querySelectorAll('[data-signed-in="true"]').length,4);
   assert.equal(f.find('[data-provider-select="qishui"] [data-provider-row-status]').textContent,'Name qishui');
   assert.equal(f.find('[data-provider-select="qishui"] [data-provider-row-avatar]').getAttribute('src'),'https://p3.douyinpic.com/test');

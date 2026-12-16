@@ -38,6 +38,8 @@ public:
     WeatherLocation(HttpTransport, Clock, LocalTime, PlaceNormalizer, DeviceLocation = {},
                     LocationEnvironment = {}, LocationStore = {});
     LocationResult Resolve(std::string_view cityId, const Cancellation&);
+    // The place typed into the settings page, used when city is CustomCityId.
+    void SetCustom(std::optional<Location> place);
     // Forces the next Resolve to look again; the trusted location is kept.
     void Invalidate();
 private:
@@ -58,6 +60,7 @@ private:
     LocationEnvironment environment_;
     LocationStore store_;
     std::optional<Trusted> trusted_;
+    std::optional<Location> custom_;
     std::optional<Location> pending_;
     Millis pendingAt_ = 0;
     Millis checkedAt_ = 0, validUntil_ = 0;

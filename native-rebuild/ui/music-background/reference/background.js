@@ -280,7 +280,10 @@ var WallpaperCompositor = class {
         source.removeEventListener("seeked", refresh);
       };
       this.pending = { layer, finish };
-      if (/^https?:\/\//i.test(media.url)) source.crossOrigin = "anonymous";
+      // The loopback media store answers CORS; the public CDN does not send
+      // Access-Control-Allow-Origin, so asking for an anonymous cross-origin
+      // load there fails outright and the whole cover is dropped.
+      if (/^http:\/\/127\.0\.0\.1:/i.test(media.url)) source.crossOrigin = "anonymous";
       if (media.kind === "video") {
         const video = source;
         video.muted = true;

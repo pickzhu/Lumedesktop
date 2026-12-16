@@ -2,6 +2,7 @@
 #include "platform/windows/diagnostics/runtime_log.h"
 #include <windows.h>
 #include <appmodel.h>
+#include <shellapi.h>
 #include <shldisp.h>
 #include <wrl/client.h>
 #include <winrt/base.h>
@@ -20,6 +21,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <unordered_set>
 #include <utility>
 
@@ -658,22 +660,108 @@ std::vector<ReceivedIslandNotification> IslandNotificationReceiver::Drain() {
 }
 bool IslandNotificationReceiver::OpenApp(std::string_view source, NotificationOpenOrigin origin) {
     if (source != "qq" && source != "wechat") return false;
+    (void)origin;  // Popup and history activate the same signed-in window.
     {
         std::lock_guard lock(impl_->mutex);
         if (impl_->stopped) return false;
         if (origin == NotificationOpenOrigin::Popup &&
             (!impl_->options.enabled || (source == "qq" ? !impl_->options.qq : !impl_->options.wechat))) return false;
     }
-    struct Search { std::string_view source; HWND window = nullptr; } search{source};
+    struct Search { std::string_view source; HWND visible = nullptr; HWND hidden = nullptr; HWND titled = nullptr; } search{source};
     EnumWindows([](HWND window, LPARAM data) -> BOOL {
         auto& context = *reinterpret_cast<Search*>(data);
-        if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) || !ApplicationWindow(window, context.source)) return TRUE;
-        context.window = window; return FALSE;
+        if (GetWindow(window, GW_OWNER) || !ApplicationWindow(window, context.source)) return TRUE;
+        // WeChat 4 hides its main window in the tray instead of minimizing it,
+        // so a hidden window is still the signed-in app and must be preferred
+        // over starting another copy.
+        if (IsWindowVisible(window)) { context.visible = window; return FALSE; }
+        wchar_t title[128]{};
+        const bool named = GetWindowTextW(window, title, static_cast<int>(std::size(title))) > 0;
+        if (named && !context.titled) context.titled = window;
+        if (!context.hidden) context.hidden = window;
+        return TRUE;
     }, reinterpret_cast<LPARAM>(&search));
-    if (!search.window || !ApplicationWindow(search.window, source))
-        return origin == NotificationOpenOrigin::History && OpenInstalledApp(source);
-    ShowWindowAsync(search.window, SW_RESTORE);
-    return SetForegroundWindow(search.window) != FALSE;
+    const HWND target = search.visible ? search.visible : (search.titled ? search.titled : search.hidden);
+    if (!target) return OpenInstalledApp(source);
+    bool wechatSchemeShown = false;
+    if (source == "wechat") {
+        // WeChat 4 is a Qt app that hides to the tray on close. Calling
+        // ShowWindow on that hidden window paints it but leaves Qt's own
+        // visibility state false, so it looks normal and ignores every click.
+        // Worse, calling ShowWindow while the protocol handler is still
+        // restoring the window interrupts that restore and leaves a blank,
+        // input-dead window. The protocol handler asks the running instance to
+        // show itself -- the same path the tray icon and a notification click
+        // take -- so let it finish on its own and only raise the window after.
+        // The command value is a full path, far longer than a couple of
+        // characters: a short buffer makes RegGetValueW answer ERROR_MORE_DATA
+        // and the scheme below would never be used at all.
+        wchar_t command[1024]{};
+        DWORD size = sizeof(command);
+        const LSTATUS schemeStatus = RegGetValueW(HKEY_CLASSES_ROOT, L"weixin\\shell\\open\\command", nullptr,
+                                                  RRF_RT_REG_SZ, nullptr, command, &size);
+        const bool schemeReady = schemeStatus == ERROR_SUCCESS;
+        diag::Log("island-notifications", "open-app wechat-scheme-check status=" + std::to_string(schemeStatus) +
+            " ready=" + std::to_string(schemeReady));
+        const bool onScreen = IsWindowVisible(target) && !IsIconic(target);
+        if (schemeReady) {
+            const HINSTANCE launched = ShellExecuteW(nullptr, L"open", L"weixin://", nullptr, nullptr, SW_SHOWNORMAL);
+            int waited = 0;
+            if (onScreen) {
+                // Already painted, but possibly by an older forced ShowWindow:
+                // letting the app re-assert itself also repairs that state.
+                Sleep(120);
+                wechatSchemeShown = true;
+            } else {
+                while (waited < 1000 && !(IsWindowVisible(target) && !IsIconic(target))) {
+                    Sleep(25);
+                    waited += 25;
+                }
+                wechatSchemeShown = IsWindowVisible(target) && !IsIconic(target);
+            }
+            diag::Log("island-notifications", "open-app wechat-scheme launch=" +
+                std::to_string(static_cast<long long>(reinterpret_cast<std::intptr_t>(launched))) +
+                " onScreen=" + std::to_string(onScreen) +
+                " waited=" + std::to_string(waited) +
+                " shown=" + std::to_string(wechatSchemeShown));
+        }
+    }
+    diag::Log("island-notifications", "open-app source=" + std::string(source) +
+        " target=" + std::to_string(reinterpret_cast<std::uintptr_t>(target)) +
+        " visible=" + std::to_string(IsWindowVisible(target) != FALSE) +
+        " iconic=" + std::to_string(IsIconic(target) != FALSE) +
+        " viaScheme=" + std::to_string(wechatSchemeShown));
+    if (!wechatSchemeShown) {
+        ShowWindowAsync(target, IsIconic(target) ? SW_RESTORE : SW_SHOW);
+        // Raise it above Lume's own page window: showing the signed-in app while
+        // another window keeps the foreground leaves it visible but unusable.
+        SetWindowPos(target, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    }
+    // SetForegroundWindow reports success even when the request is ignored, so
+    // always confirm the foreground window really changed.
+    SetForegroundWindow(target);
+    if (GetForegroundWindow() == target) {
+        diag::Log("island-notifications", "open-app result=active path=direct");
+        return true;
+    }
+    // A background thread cannot take the foreground lock; borrow the input
+    // state of the thread that currently owns it, then try again.
+    const auto foreground = GetForegroundWindow();
+    const auto targetThread = GetWindowThreadProcessId(target, nullptr);
+    const auto foregroundThread = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const bool attached = targetThread && foregroundThread && targetThread != foregroundThread &&
+        AttachThreadInput(foregroundThread, targetThread, TRUE) != FALSE;
+    BringWindowToTop(target);
+    SetForegroundWindow(target);
+    if (attached) AttachThreadInput(foregroundThread, targetThread, FALSE);
+    if (GetForegroundWindow() == target) {
+        diag::Log("island-notifications", "open-app result=active path=attached");
+        return true;
+    }
+    SwitchToThisWindow(target, TRUE);
+    const bool active = GetForegroundWindow() == target;
+    diag::Log("island-notifications", std::string("open-app result=") + (active ? "active" : "background"));
+    return active;
 }
 void IslandNotificationReceiver::Shutdown() {
     if (!impl_ || !worker_.joinable()) return;

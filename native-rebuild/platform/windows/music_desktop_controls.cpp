@@ -176,13 +176,19 @@ std::vector<BYTE> ArtworkBytes(const std::string& value) {
 }
 
 std::vector<BYTE> FetchCover(const music::Track& track, const music::auth::Cancelled& cancelled,
-                             const music::auth::Exchange& exchange = music::auth::SendHttp) {
+                             const music::auth::Exchange& exchange = music::auth::SendHttp,
+                             const MusicArtworkFallback& fallback = {}) {
     if (cancelled && cancelled()) return {};
     const auto& url = track.artwork;
     if (url == "music-artwork:" + track.id && !track.source.empty() &&
         track.source.size() <= 1024) {
         const auto png = music::ReadMusicMetadata(Wide(track.source)).artworkPng;
-        return {png.begin(), png.end()};
+        if (!png.empty()) return {png.begin(), png.end()};
+        // Account imports have no readable path: the owner keeps their cover.
+        if (fallback && !(cancelled && cancelled())) {
+            try { return fallback(track); } catch (...) { return {}; }
+        }
+        return {};
     }
     if (!music::auth::PublicImageUrl(url) || url.empty()) return {};
     music::auth::Provider provider;
@@ -210,6 +216,10 @@ class CoverWorker {
 public:
     explicit CoverWorker(std::function<void()> wake) : wake_(std::move(wake)) {}
     ~CoverWorker() { Stop(); }
+    void SetFallback(MusicArtworkFallback fallback) {
+        std::lock_guard lock(mutex_);
+        fallback_ = std::move(fallback);
+    }
     void Request(const music::Track& track) {
         std::lock_guard lock(mutex_);
         if (stopping_ || track.artwork.empty()) return;
@@ -250,6 +260,7 @@ private:
             music::Track track;
             std::string key;
             std::uint64_t revision = 0;
+            MusicArtworkFallback fallback;
             {
                 std::unique_lock lock(mutex_);
                 ready_.wait(lock, [this] { return stopping_ || pending_.has_value(); });
@@ -258,10 +269,11 @@ private:
                 pending_.reset();
                 key = key_;
                 revision = revision_.load();
+                fallback = fallback_;
             }
             auto bytes = FetchCover(track, [this, revision] {
                 return stopping_.load() || revision_.load() != revision;
-            });
+            }, music::auth::SendHttp, fallback);
             {
                 std::lock_guard lock(mutex_);
                 if (stopping_ || revision_ != revision) continue;
@@ -271,6 +283,7 @@ private:
         }
     }
     std::function<void()> wake_;
+    MusicArtworkFallback fallback_;
     std::mutex mutex_;
     std::condition_variable ready_;
     std::thread thread_;
@@ -988,11 +1001,13 @@ struct MusicDesktopControls::Impl {
 };
 
 struct MusicCoverResolver::Impl {
-    explicit Impl(std::function<void()> wake) : worker(std::move(wake)) {}
+    Impl(std::function<void()> wake, MusicArtworkFallback artwork)
+        : worker(std::move(wake)) { worker.SetFallback(std::move(artwork)); }
     CoverWorker worker;
     std::string key, url;
 };
-MusicCoverResolver::MusicCoverResolver(std::function<void()> wake) : impl_(std::make_unique<Impl>(std::move(wake))) {}
+MusicCoverResolver::MusicCoverResolver(std::function<void()> wake, MusicArtworkFallback artwork)
+    : impl_(std::make_unique<Impl>(std::move(wake), std::move(artwork))) {}
 MusicCoverResolver::~MusicCoverResolver() { impl_->worker.Stop(); }
 std::string MusicCoverResolver::Resolve(const music::Track& track) {
     if (track.artwork.rfind("data:image/", 0) == 0) return track.artwork;
@@ -1031,6 +1046,9 @@ void MusicDesktopControls::SetExternal(bool external) {
 bool MusicDesktopControls::Configure(const widget::Preferences& prefs) {
     if (impl_->stopped || !impl_->window->Configure(prefs)) return false;
     impl_->prefs = prefs; return true;
+}
+void MusicDesktopControls::SetArtworkFallback(MusicArtworkFallback artwork) {
+    impl_->coverWorker.SetFallback(std::move(artwork));
 }
 void MusicDesktopControls::SetMaterialSelectionHandler(MaterialHandler handler) { impl_->materialHandler = std::move(handler); }
 bool MusicDesktopControls::Show() { return impl_->Show(); }

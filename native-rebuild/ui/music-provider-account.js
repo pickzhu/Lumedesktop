@@ -1,8 +1,8 @@
 import {MUSIC_ICONS} from './music-icons.js';
 
 export const MUSIC_PROVIDERS = ['qq','netease','kugou','qishui'];
-const labels = {netease:'网易云音乐',qq:'QQ 音乐',kugou:'酷狗音乐',qishui:'汽水音乐'};
-const badges = {netease:'云',qq:'Q',kugou:'K',qishui:'汽'};
+const labels = {netease:'网易云音乐',qq:'QQ 音乐',kugou:'酷狗音乐',qishui:'汽水音乐',nas:'群晖 NAS'};
+const badges = {netease:'云',qq:'Q',kugou:'K',qishui:'汽',nas:'NAS'};
 const exact = (value, keys, optional=[]) => value && typeof value === 'object' && !Array.isArray(value) &&
   keys.every(key => Object.hasOwn(value,key)) && Object.keys(value).every(key=>keys.includes(key)||optional.includes(key));
 const count = value => Number.isSafeInteger(value) && value >= 0;
@@ -204,7 +204,7 @@ export function musicProviderAccountPanel() {
     <button type="button" class="MusicProviderAccountSync" data-music-provider-open="">${MUSIC_ICONS.user}<span>音乐账号</span></button>
     <section class="MusicProviderAccountActive" data-music-provider-active data-provider="netease" aria-label="\u5f53\u524d\u97f3\u4e50\u8d26\u53f7" hidden>
       <div class="MusicProviderAccountIdentity">
-        <span class="MusicProviderAccountAvatar">${MUSIC_ICONS.user}<img data-music-provider-avatar alt="" decoding="async" referrerpolicy="no-referrer" hidden></span>
+        <span class="MusicProviderAccountAvatar">${MUSIC_ICONS.user}<img data-music-provider-avatar alt="" decoding="async" referrerpolicy="no-referrer" hidden><span class="MusicProviderAvatarMonogram" data-music-provider-avatar-monogram hidden>N</span></span>
         <div class="MusicProviderAccountCopy"><strong data-music-provider-active-name></strong><div class="MusicProviderMemberships" data-music-provider-memberships aria-label="\u4f1a\u5458\u6807\u8bc6"></div></div>
       </div>
       <button type="button" class="MusicIconButton" data-music-provider-manage title="切换音乐账号" aria-label="切换音乐账号">${MUSIC_ICONS.logout}</button>
@@ -290,10 +290,14 @@ async function encodeQr(value,document) {
 }
 
 // Subscribe separately from music rendering: auth must never update the lyric clock.
-export function mountMusicProviderAccountView(root, controller, {encode=encodeQr,onSelect,onSync} = {}) {
+export function mountMusicProviderAccountView(root, controller,
+  {encode=encodeQr,onSelect,onSync,nas=null,onNasSource,sourceNas:initialSourceNas=false} = {}) {
   if (!controller) return {refresh(){},setVisible(){},dispose(){}};
   const document = root.ownerDocument, window = document.defaultView;
   let dialog = null, opener = null, visible = true, disposed = false, qrKey = '', qrEpoch = 0, syncing = '';
+  // '' follows the native provider modal; 'nas' shows the Synology pane, which
+  // is not one of the four QR providers and must never enter MUSIC_PROVIDERS.
+  let pane = '', latestNas = nas?.state || null;
   let latest = controller.snapshot(), qrFailed = false;
   const $ = selector => dialog.querySelector(selector);
   function renderMemberships(container, account) {
@@ -318,10 +322,94 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
   function removeDialog() {
     qrEpoch++; qrKey = '';
     if (!dialog) return;
-    dialog.remove(); dialog = null;
+    dialog.remove(); dialog = null; pane = '';
     if (opener?.isConnected) opener.focus({preventScroll:true});
     else root.querySelector('[data-music-provider-open], [data-music-panel-tab="account"]')?.focus({preventScroll:true});
     opener = null;
+  }
+  const nasConnected = () => latestNas?.status === 'signed-in';
+  function statusLine() {
+    const value = latestNas || {};
+    if (value.status === 'signed-in')
+      return `已连接 ${value.server || ''}${value.user ? ` · ${value.user}` : ''}${value.tracks ? ` · ${value.tracks} 首` : ''}`;
+    if (value.status === 'loading') return `正在登录 ${value.server || ''}…`;
+    if (value.error) return `连接失败：${value.error}`;
+    return '未登录';
+  }
+  function refreshNas() {
+    if (!dialog) return;
+    latestNas = nas?.state || latestNas;
+    const section = $('[data-nas-pane]');
+    if (!section) return;
+    const value = latestNas || {}, signedIn = value.status === 'signed-in';
+    const status = section.querySelector('[data-nas-status]');
+    if (status) status.textContent = statusLine();
+    const title = section.querySelector('[data-nas-title]');
+    if (title) title.textContent = signedIn ? '群晖 NAS 账号' : '登录到群晖 NAS';
+    const form = section.querySelector('[data-music-nas-form]');
+    if (form) form.hidden = signedIn;
+    const actions = section.querySelector('.MusicNasFormActions');
+    if (actions) actions.hidden = signedIn;
+    // Signed in: same large avatar + name + meta + actions as the other accounts.
+    const profile = section.querySelector('[data-nas-profile]');
+    if (profile) profile.hidden = !signedIn;
+    if (signedIn) {
+      const name = section.querySelector('[data-nas-name]');
+      if (name) name.textContent = value.user || labels.nas;
+      const meta = section.querySelector('[data-nas-identity]');
+      if (meta) meta.textContent = ['群晖 NAS', value.server, value.tracks ? `${value.tracks} 首` : '']
+        .filter(Boolean).join(' · ');
+    }
+    const message = section.querySelector('[data-nas-message]');
+    if (message) {
+      const text = value.error ? `连接失败：${value.error}` : '';
+      message.textContent = text;
+      message.hidden = !text;
+    }
+    const server = section.querySelector('[data-music-nas-server]');
+    if (server && document.activeElement !== server) server.value = value.server || '';
+    const user = section.querySelector('[data-music-nas-user]');
+    if (user && document.activeElement !== user) user.value = value.user || '';
+    const login = section.querySelector('[data-nas-login]');
+    if (login) {login.hidden = signedIn; login.disabled = value.status === 'loading'; login.textContent = value.status === 'loading' ? '正在登录…' : '登录并同步';}
+    for (const attribute of ['sync', 'use', 'logout']) {
+      const button = section.querySelector(`[data-nas-${attribute}]`);
+      if (!button) continue;
+      button.hidden = !signedIn;
+      button.disabled = value.status === 'loading';
+    }
+    const use = section.querySelector('[data-nas-use]');
+    if (use) use.textContent = sourceIsNas() ? '正在使用 NAS 音源' : '使用 NAS 作为音源';
+    const logout = section.querySelector('[data-nas-logout]');
+    if (logout) logout.disabled = value.status === 'loading';
+    // The NAS pane reuses the provider profile grid only while it shows an account.
+    if (pane === 'nas') dialog.dataset.profile = String(signedIn);
+    for (const row of dialog.querySelectorAll('[data-provider-select]')) {
+      const isNas = row.dataset.providerSelect === 'nas';
+      // The pressed row is the account being looked at; with no pane open yet the
+      // page's own source decides, so a NAS source never highlights a platform.
+      const pressed = isNas ? pane === 'nas'
+        : pane === 'nas' || (pane === '' && sourceIsNas()) ? false
+          : row.dataset.providerSelect === latest.accounts.find(account=>account.provider === latest.modal)?.provider;
+      row.setAttribute('aria-pressed', String(pressed));
+      if (!isNas) continue;
+      row.dataset.signedIn = String(signedIn);
+      const text = row.querySelector('[data-provider-row-status]');
+      if (text) text.textContent = signedIn ? value.user || '已登录' : value.status === 'loading' ? '正在登录…' : '未登录';
+      row.querySelector('[data-provider-row-identity]').hidden = !signedIn;
+    }
+  }
+  // The account the page is currently playing from; the shell owns the value.
+  let sourceNas = initialSourceNas === true;
+  const sourceIsNas = () => sourceNas === true;
+  function applyPane() {
+    if (!dialog) return;
+    const providerSection = $('[data-provider-pane]');
+    const nasSection = $('[data-nas-pane]');
+    if (providerSection) providerSection.hidden = pane === 'nas';
+    if (nasSection) nasSection.hidden = pane !== 'nas';
+    dialog.dataset.pane = pane === 'nas' ? 'nas' : 'provider';
+    refreshNas();
   }
   function showDialog() {
     if (dialog) return;
@@ -332,8 +420,10 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
     dialog.setAttribute('aria-labelledby','music-provider-title');
     dialog.innerHTML = `<button type="button" class="MusicIconButton MusicProviderClose" data-provider-close title="关闭" aria-label="关闭">${MUSIC_ICONS.close}</button>
       <div class="MusicProviderLoginLayout"><nav class="MusicProviderTabs" aria-label="音乐平台">${MUSIC_PROVIDERS.map(provider=>
-        `<button type="button" data-provider-select="${provider}" title="${labels[provider]}" aria-label="${labels[provider]}">${badge(provider)}<span class="MusicProviderPlatformCopy"><strong>${labels[provider]}</strong><small data-provider-row-status="${provider}">未登录</small></span><span class="MusicProviderRowAvatar" data-provider-row-identity hidden>${MUSIC_ICONS.user}<img data-provider-row-avatar alt="" referrerpolicy="no-referrer" hidden></span></button>`).join('')}</nav>
-      <section class="MusicProviderLoginContent"><h2 id="music-provider-title"><span data-provider-title-icon></span><span data-provider-title-label></span></h2>
+        `<button type="button" data-provider-select="${provider}" title="${labels[provider]}" aria-label="${labels[provider]}">${badge(provider)}<span class="MusicProviderPlatformCopy"><strong>${labels[provider]}</strong><small data-provider-row-status="${provider}">未登录</small></span><span class="MusicProviderRowAvatar" data-provider-row-identity hidden>${MUSIC_ICONS.user}<img data-provider-row-avatar alt="" referrerpolicy="no-referrer" hidden></span></button>`).join('')}
+        <button type="button" data-provider-select="nas" title="${labels.nas}" aria-label="${labels.nas}">${badge('nas')}<span class="MusicProviderPlatformCopy"><strong>${labels.nas}</strong><small data-provider-row-status="nas">未登录</small></span><span class="MusicProviderRowAvatar" data-provider-row-identity hidden>${MUSIC_ICONS.folder}</span></button></nav>
+      <div class="MusicProviderPanes">
+      <section class="MusicProviderLoginContent" data-provider-pane><h2 id="music-provider-title"><span data-provider-title-icon></span><span data-provider-title-label></span></h2>
       <div class="MusicProviderDetailLayout">
       <div class="MusicProviderQr"><img width="160" height="160" alt="登录二维码" draggable="false" hidden>
       <span data-provider-placeholder>${MUSIC_ICONS.loader}</span></div>
@@ -343,16 +433,48 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
       <button type="button" data-provider-retry>${MUSIC_ICONS.reset}<span data-provider-retry-label>刷新二维码</span></button>
       <button type="button" data-provider-refresh>${MUSIC_ICONS.reset}<span>同步数据</span></button>
       <button type="button" data-provider-logout>${MUSIC_ICONS.logout}<span>\u9000\u51fa\u767b\u5f55</span></button></div>
-      <p class="MusicProviderNote" data-provider-note></p></div></div></section></div>`;
+      <p class="MusicProviderNote" data-provider-note></p></div></div></section>
+      <section class="MusicProviderLoginContent MusicNasPane" data-nas-pane hidden><h2><span class="MusicProviderBadge" data-provider="nas" aria-hidden="true">N</span><span data-nas-title>登录到群晖 NAS</span></h2>
+      <div class="MusicNasPaneBody">
+        <form class="MusicNasForm" data-music-nas-form autocomplete="off">
+          <label><span>服务器</span><input data-music-nas-server type="text" maxlength="128" inputmode="url" spellcheck="false" placeholder="192.168.3.8:8000"></label>
+          <label><span>用户名</span><input data-music-nas-user type="text" maxlength="128" spellcheck="false" placeholder="群晖账号"></label>
+          <label><span>密码</span><input data-music-nas-password type="password" maxlength="256" placeholder="群晖密码"></label>
+        </form>
+        <div class="MusicNasFormActions"><button class="MusicPrimaryButton" type="button" data-nas-login>登录并同步</button><p class="MusicNasStatus" data-nas-status role="status" aria-live="polite"></p></div>
+        <div class="MusicProviderDetailLayout MusicNasProfile" data-nas-profile hidden>
+          <div class="MusicProviderLoginIdentity"><span class="MusicProviderLargeAvatar"><span class="MusicProviderAccountAvatar">${MUSIC_ICONS.user}<span class="MusicNasMonogram" data-nas-avatar>N</span></span></span></div>
+          <div class="MusicProviderDetailCopy">
+            <p class="MusicNasProfileName" data-nas-name></p>
+            <p class="MusicNasProfileMeta" data-nas-identity></p>
+            <p class="MusicNasStatus" data-nas-message role="status" aria-live="polite"></p>
+            <div class="MusicProviderDialogActions">
+              <button type="button" data-nas-sync>${MUSIC_ICONS.reset}<span>同步数据</span></button>
+              <button type="button" data-nas-use>${MUSIC_ICONS.check}<span>使用 NAS 作为音源</span></button>
+              <button type="button" data-nas-logout>${MUSIC_ICONS.logout}<span>退出登录</span></button></div>
+          </div>
+        </div>
+      </div></section></div></div>`;
     document.body.append(dialog);
-    dialog.addEventListener('cancel',event=>{event.preventDefault();controller.close();});
-    dialog.addEventListener('close',()=>{if (latest.modal) controller.close();});
+    dialog.addEventListener('cancel',event=>{event.preventDefault();pane='';controller.close();});
+    // Enter inside a field must never submit (and reload) the page.
+    dialog.addEventListener('submit',event=>event.preventDefault());
+    dialog.addEventListener('close',()=>{pane='';if (latest.modal) controller.close();});
     dialog.addEventListener('click',event=>{
       const button = event.target.closest?.('button');
       if (!button || button.disabled) return;
-      if (button.hasAttribute('data-provider-close')) controller.close();
+      if (button.hasAttribute('data-provider-close')) {pane='';controller.close();}
+      else if (button.dataset.providerSelect === 'nas') {
+        // The NAS account is read from Audio Station, not by QR: switch the pane
+        // and, once signed in, make it the page's source.
+        pane = 'nas';
+        applyPane();
+        if (nasConnected()) {sourceNas = true; onNasSource?.(true);}
+      }
       else if (button.dataset.providerSelect) {
         const provider=button.dataset.providerSelect;
+        pane = '';
+        applyPane();
         if(controller.open(provider))onSelect?.(provider);
       }
       else if (button.hasAttribute('data-provider-retry')) controller.retry();
@@ -362,10 +484,25 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
         if(!controller.action('refresh',provider))syncing='';
       }
       else if (button.hasAttribute('data-provider-logout')) controller.action('logout',latest.modal);
+      else if (button.hasAttribute('data-nas-login')) {
+        const section = $('[data-nas-pane]');
+        const field = name => section?.querySelector(`[data-music-nas-${name}]`);
+        const value = name => field(name)?.value?.trim?.() || '';
+        const password = field('password')?.value || '';
+        if (!value('server')) {field('server')?.focus?.();latestNas = {...latestNas,error:'invalid-server'};}
+        else if (!value('user') || !password) {field(value('user') ? 'password' : 'user')?.focus?.();latestNas = {...latestNas,error:'invalid-password'};}
+        else if (nas?.login({server:value('server'),user:value('user'),password})) {
+          const input = field('password'); if (input) input.value = '';
+        }
+        refreshNas();
+      }
+      else if (button.hasAttribute('data-nas-sync')) nas?.refresh();
+      else if (button.hasAttribute('data-nas-logout')) {nas?.logout();sourceNas = false;onNasSource?.(false);}
+      else if (button.hasAttribute('data-nas-use')) {sourceNas = true;onNasSource?.(true);refreshNas();}
     });
     dialog.addEventListener('keydown',event=>{
       event.stopPropagation();
-      if (event.key === 'Escape') {event.preventDefault();controller.close();return;}
+      if (event.key === 'Escape') {event.preventDefault();pane='';controller.close();return;}
       if (event.key !== 'Tab') return;
       const buttons = [...dialog.querySelectorAll('button')].filter(button=>!button.closest('[hidden]') && !button.disabled);
       const index = buttons.indexOf(document.activeElement);
@@ -375,6 +512,7 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
     });
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open','');
+    applyPane();
     $('[data-provider-close]').focus({preventScroll:true});
   }
   function refresh() {
@@ -397,6 +535,27 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
       const memberships=activeCard.querySelector('[data-music-provider-memberships]');
       renderMemberships(memberships,active);
       activeCard.querySelector('[data-music-provider-manage]').disabled=false;
+      const monogram=activeCard.querySelector('[data-music-provider-avatar-monogram]');
+      if (monogram) monogram.hidden=true;
+    }
+    // The account card follows the NAS source too, so the header never claims a
+    // platform account while NAS songs are playing.
+    if (sourceNas && latestNas?.status === 'signed-in') {
+      const nameCard=root.querySelector('[data-music-provider-active]');
+      if (nameCard) {
+        nameCard.dataset.provider='nas';
+        nameCard.dataset.signedIn='true';
+        nameCard.hidden=false;
+        nameCard.querySelector('[data-music-provider-active-name]').textContent=latestNas.user || labels.nas;
+        // Drop the previous platform's photo: a NAS account has no avatar of its own,
+        // so it shows the NAS monogram instead of someone else's face.
+        const photo=nameCard.querySelector('[data-music-provider-avatar]');
+        if (photo) {photo.hidden=true;photo.removeAttribute('src');}
+        const monogram=nameCard.querySelector('[data-music-provider-avatar-monogram]');
+        if (monogram) {monogram.hidden=false;monogram.textContent='N';}
+        const memberships=nameCard.querySelector('[data-music-provider-memberships]');
+        renderMemberships(memberships,{memberships:[]});
+      }
     }
     for (const button of root.querySelectorAll('.MusicProviderButton[data-music-provider-open]')) {
       const target=button.dataset.musicProviderOpen;
@@ -421,14 +580,17 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
       error.textContent=active.error?statusText(active):'';
       error.hidden=!active.error;
     }
-    if (!latest.modal || !visible || document.hidden) {removeDialog();return;}
+    if ((!latest.modal && pane !== 'nas') || !visible || document.hidden) {removeDialog();return;}
     showDialog();
+    applyPane();
+    if (pane === 'nas') return;
     const account = latest.accounts.find(value=>value.provider === latest.modal);
     const preparing=account.status==='loading'&&['downloading','extracting'].includes(account.phase);
     const modalSignedIn = account.status === 'signed-in', hasProfile = connected(account);
     $('[data-provider-title-icon]').innerHTML = badge(account.provider);
     $('[data-provider-title-label]').textContent = preparing?'准备音乐组件':hasProfile?`${labels[account.provider]}账号`:`登录到${labels[account.provider]}`;
     for (const button of dialog.querySelectorAll('[data-provider-select]')) {
+      if (button.dataset.providerSelect === 'nas') continue;
       button.setAttribute('aria-pressed',String(button.dataset.providerSelect === account.provider));
       const row = latest.accounts.find(value=>value.provider===button.dataset.providerSelect);
       const signedIn = connected(row);
@@ -515,11 +677,25 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
       if(account.status==='signed-in'&&account.provider===latest.selected)onSync?.(account.provider);
     }
   });
+  // The NAS account is its own channel: follow it without touching provider auth.
+  const unsubscribeNas = nas?.subscribe?.(value=>{
+    if (disposed) return;
+    latestNas=value;
+    // Logging in with the NAS pane open picks it as the page's source at once.
+    if (value.status === 'signed-in' && pane === 'nas' && !sourceNas) {sourceNas = true; onNasSource?.(true);}
+    // The home account card must repaint as soon as the NAS account answers.
+    refresh();
+  });
   function click(event) {
     const button = event.target.closest?.('[data-music-provider-open], [data-music-provider-refresh], [data-music-provider-manage]');
     if (!button || !root.contains(button) || button.disabled || !visible || document.hidden) return;
     if (button.hasAttribute('data-music-provider-open')||button.hasAttribute('data-music-provider-manage')) {
-      const provider=button.dataset.musicProviderOpen||button.closest('[data-music-provider-active]')?.dataset.provider||latest.selected;
+      const explicit=button.dataset.musicProviderOpen;
+      const provider=explicit||button.closest('[data-music-provider-active]')?.dataset.provider||latest.selected;
+      // Opening the list always lands on the account the page is playing from,
+      // so a NAS source opens (and highlights) the NAS row, not the last platform.
+      if(provider==='nas'||(!explicit&&sourceIsNas()&&nasConnected())){pane='nas';refresh();return;}
+      pane='';
       if(controller.open(provider))onSelect?.(provider);
     }
     else if (button.hasAttribute('data-music-provider-refresh')) {
@@ -536,10 +712,13 @@ export function mountMusicProviderAccountView(root, controller, {encode=encodeQr
   refresh();
   return {
     refresh,
+    refreshNas(){if(!disposed)refreshNas();},
+    setSourceNas(value){sourceNas = value === true;if(dialog)refreshNas();refresh();},
     setVisible(value) {visible = value === true;if (!visible) hide();},
     dispose() {
       if (disposed) return;
-      controller.close();disposed = true;unsubscribe();removeDialog();
+      controller.close();disposed = true;unsubscribe();unsubscribeNas?.();
+      removeDialog();
       root.removeEventListener('click',click);
       document.removeEventListener('visibilitychange',visibility);
       window.removeEventListener('pagehide',hide);

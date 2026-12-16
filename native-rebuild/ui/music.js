@@ -90,6 +90,7 @@ function normalizeTrack(track) {
   return {id:text(track.id), title:text(track.title) || '未知歌曲', artist:text(track.artist),
     album:text(track.album), source:text(track.source), artwork:safeImage(track.artwork),
     duration:Math.max(0, number(track.duration)), vipRequired:track.vipRequired===true,
+    ...(track.nas===true ? {nas:true} : {}),
     ...(membershipBadges.has(track.membershipBadge) ? {membershipBadge:track.membershipBadge} : {})};
 }
 
@@ -214,22 +215,45 @@ function navButton(id, label, name, active) {
   return `<button class="MusicNavItem${active === id ? ' is-active' : ''}" type="button" data-music-nav="${id}" aria-current="${active === id ? 'page' : 'false'}">${icon(name)}<span>${label}</span></button>`;
 }
 
+// A music account owns its queue: an Audio Station track is identified by its
+// "synology://" source, everything else belongs to the machine or a platform.
+// The host flags NAS rows as `nas`; older snapshots fall back to the catalog.
+export function musicTrackIsNas(track, library) {
+  if (track?.nas === true) return true;
+  if (text(track?.source).startsWith('synology://')) return true;
+  const id = text(track?.id);
+  return id ? (library?.nasTracks || []).some(item => text(item?.id) === id) : false;
+}
+
+// The queue the panels may show: only the active account's tracks, so imported
+// files and a NAS catalog never appear in one list.
+export function queueForSource(state, library) {
+  const queue = Array.isArray(state?.queue) ? state.queue : [];
+  const nas = library?.nasActive === true;
+  return queue.filter(track => musicTrackIsNas(track, library) === nas);
+}
+
 function sidebar(state, view, library) {
-  const playlists = (library.playlists || []).filter(item => (item.owned ? 'owned' : 'subscribed') === (view.playlistGroup || 'owned'));
+  // With a NAS account the playlist column reads Audio Station, never the last
+  // online platform's collections.
+  const nasActive = library.nasActive === true;
+  const all = nasActive ? (library.nasPlaylists || []) : (library.playlists || []);
+  const playlists = all.filter(item => (item.owned ? 'owned' : 'subscribed') === (view.playlistGroup || 'owned'));
   const empty = view.playlistGroup === 'subscribed' ? '还没有收藏歌单' : '还没有自建歌单';
   return `<aside class="MusicSidebar" data-music-home-sidebar aria-label="音乐导航">
     <div class="MusicBrand">音乐</div>
-    <div class="MusicNavLabel">在线音乐</div><nav class="MusicNav" aria-label="在线音乐">
+    <div class="MusicNavLabel">${nasActive ? '群晖 NAS' : '在线音乐'}</div><nav class="MusicNav" aria-label="在线音乐">
       ${navButton('recommendations','首页','home',view.nav)}${navButton('albums','探索','discover',view.nav)}</nav>
     <div class="MusicNavLabel MusicNavLabel--library">我的音乐</div><nav class="MusicNav" aria-label="我的音乐">
       ${navButton('favorites','喜欢','heart',view.nav)}${navButton('recent','最近播放','recent',view.nav)}</nav>
     <section class="MusicPlaylistLibrary"><div class="MusicPlaylistTabs">
       <button type="button" data-music-playlist-group="owned" aria-pressed="${view.playlistGroup !== 'subscribed'}">自建歌单</button><span>|</span>
       <button type="button" data-music-playlist-group="subscribed" aria-pressed="${view.playlistGroup === 'subscribed'}">收藏歌单</button>
-      ${control('create-playlist','新建歌单','plus',{disabled:!library.signedIn||library.loading})}</div>
+      ${control('create-playlist','新建歌单','plus',{disabled:nasActive||!library.signedIn||library.loading})}</div>
       <div class="MusicPlaylistItems">${playlists.length ? playlists.map(item => `<button type="button" class="MusicPlaylistItem" data-music-playlist="${escapeHtml(musicCollectionKey(item))}" aria-current="${musicCollectionKey(item)===view.playlistId?'page':'false'}">${artwork(item,'MusicPlaylistArtwork')}<span>${escapeHtml(item.title)}</span></button>`).join('') : `<p class="MusicPlaylistEmpty">${empty}</p>`}</div></section>
     <div class="MusicLocalLibrary">${navButton('local','本地音乐','queue',view.nav)}
-      <button class="MusicImportButton" type="button" data-music-action="import-local">${icon('upload')}<span>导入本地音乐</span></button></div>
+      <button class="MusicImportButton" type="button" data-music-action="import-folder">${icon('folder')}<span>导入音乐文件夹</span></button>
+      <button class="MusicImportButton MusicImportButton--files" type="button" data-music-action="import-files">${icon('upload')}<span>选择歌曲文件</span></button></div>
   </aside>`;
 }
 
@@ -238,7 +262,7 @@ function guestState(library) {
     <div class="MusicGuestIcon">${icon('user')}</div><div class="MusicGuestCopy"><h1 id="music-guest-title">登录，开启你的音乐</h1>
     <p>连接音乐平台账号，继续收听你的音乐。</p></div>
     <div class="MusicProviderButtons">${musicProviderButtons(library.accounts)}</div>
-    <button class="MusicTextButton" type="button" data-music-action="import-local">${icon('upload')}导入本地音乐</button>
+    <button class="MusicTextButton" type="button" data-music-action="import-folder">${icon('folder')}导入音乐文件夹</button>
   </section>`;
 }
 
@@ -252,7 +276,7 @@ function recommendations(items, library) {
     <h2>${name ? `Hi ${escapeHtml(name)}，` : ''}为你推荐</h2><div class="MusicRecommendationGrid MusicRecommendationGrid--supply">${items.map(card).join('')}</div></section>`;
 }
 
-function trackTable(state, tracks, query='', {queue=false,rail=false,library={}}={}) {
+function trackTable(state, tracks, query='', {queue=false,rail=false,library={},localView=false,loading=false}={}) {
   const term = query.trim().toLocaleLowerCase();
   const visible = tracks.filter(track => !term || [track.title,track.artist,track.album].some(value=>text(value).toLocaleLowerCase().includes(term)));
   const queueIndices=new Map();
@@ -264,52 +288,109 @@ function trackTable(state, tracks, query='', {queue=false,rail=false,library={}}
       const liked=musicTrackLiked(library,track.id);
       const locked=online?musicMembershipBlocked(library,track.membershipBadge):'';
       return `<div class="MusicTrackRow${state.current?.id === track.id ? ' is-current' : ''}${locked?' is-locked':''}" role="row" data-music-track-id="${escapeHtml(track.id)}">
-      <div class="MusicTrackName" role="cell"><button type="button" class="MusicTrackPlay" data-music-action="${local?'local-play':online&&!queue?'online-play':'play-now'}" data-music-index="${index}" data-music-session="${state.session}" aria-label="播放 ${escapeHtml(track.title)}"${locked?` data-music-locked="${locked}" title="${locked}"`:''} ${index < 0&&!online&&!local||online&&!queue&&library.busy||local&&(library.localLoading||track.available===false) ? 'disabled' : ''}>
+      <div class="MusicTrackName" role="cell"><button type="button" class="MusicTrackPlay" data-music-action="${local?'local-play':online&&!queue?'online-play':'play-now'}" data-music-index="${index}" data-music-session="${state.session}" aria-label="播放 ${escapeHtml(track.title)}"${locked?` data-music-locked="${locked}" title="${locked}"`:''} ${index < 0&&!online&&!local||online&&!queue&&library.busy||local&&(loading||track.available===false) ? 'disabled' : ''}>
       <span class="MusicTrackNumber">${i+1}</span>${artwork(track,'MusicTrackArtwork')}<span class="MusicTrackMeta"><span class="MusicTrackTitle"><strong>${escapeHtml(track.title)}</strong>${membershipBadge(track)}</span><span>${escapeHtml(track.artist || '本地音乐')}</span></span></button></div>
       <div class="MusicTrackActions" role="cell">${rail?
         online?control('like',liked?'取消喜欢':'喜欢','heart',{disabled:!canLikeMusicTrack(library,track.id),active:liked,extra:`aria-pressed="${liked}"`}):'':
         queue?
         control('insert-next','下一首播放','next')+control('remove-track','移出队列','remove'):
-        local?control('local-enqueue','加入播放队列','plus',{disabled:library.localLoading||track.available===false})+
-          control('local-remove','从本地库移除','remove',{disabled:library.localLoading}):
+        local?control('local-enqueue','加入播放队列','plus',{disabled:loading||track.available===false})+
+          control('local-remove','从本地库移除','remove',{disabled:loading}):
         control('like',liked?'取消喜欢':'喜欢','heart',{disabled:!canLikeMusicTrack(library,track.id),active:liked,extra:`aria-pressed="${liked}"`})+
         control('add-to-playlist','添加到歌单','plus',{disabled:!online||!library.signedIn||library.busy})}
-        ${!queue&&!rail?control(local?'local-next':'insert-next','下一首播放','next',{disabled:local?library.localLoading||track.available===false:index<0&&!online||online&&library.busy}):''}</div>
+        ${!queue&&!rail?control(local?'local-next':'insert-next','下一首播放','next',{disabled:local?loading||track.available===false:index<0&&!online||online&&library.busy}):''}</div>
       <span class="MusicTrackAlbum" role="cell">${escapeHtml(track.album || '本地文件')}</span><span class="MusicTrackTime" role="cell">${track.duration ? musicFormatTime(track.duration) : '--:--'}</span></div>`;}).join('') :
-      `<div class="MusicEmptyQueue">${term ? '没有匹配歌曲' : '暂无歌曲'}</div>`}</div>`;
+      `<div class="MusicEmptyQueue">${term ? '没有匹配歌曲' : localView ?
+        '本地音乐还是空的：点左侧“导入音乐文件夹”，或把音乐文件夹拖到这里' : '暂无歌曲'}</div>`}</div>`;
+}
+
+function nasGuestState(library) {
+  const status = library.nas?.status || 'signed-out';
+  return `<section class="MusicGuest" aria-labelledby="music-guest-title">
+    <div class="MusicGuestIcon">${icon('folder')}</div><div class="MusicGuestCopy"><h1 id="music-guest-title">${
+      status === 'loading' ? '正在连接群晖 NAS' : '登录群晖 NAS 音乐'}</h1>
+    <p>${status === 'loading' ? '读取 Audio Station 曲库…'
+      : '连接后，首页和探索都会从群晖 Audio Station 读取；本机导入的歌曲仍在“本地音乐”里。'}</p></div>
+    <div class="MusicProviderButtons"><button type="button" class="MusicProviderButton" data-music-provider-open="nas" data-signed-in="false">${icon('folder')}<span>登录群晖 NAS</span></button></div>
+    <button class="MusicTextButton" type="button" data-music-action="import-folder">${icon('folder')}导入本机音乐文件夹</button>
+  </section>`;
+}
+
+// NAS albums are grouped from the account page itself: Audio Station is read
+// through the library channel, so no separate album endpoint is required.
+function nasAlbums(tracks) {
+  const groups = new Map();
+  for (const track of tracks) {
+    const name = text(track.album).trim() || '未知专辑';
+    const group = groups.get(name) || {name, artist:'', tracks:[], artwork:''};
+    group.tracks.push(track);
+    if (!group.artist) group.artist = text(track.artist);
+    if (!group.artwork) group.artwork = track.artwork;
+    groups.set(name, group);
+  }
+  return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-Hans-CN'));
+}
+
+function nasAlbumGrid(tracks) {
+  const albums = nasAlbums(tracks);
+  if (!albums.length) return '';
+  return `<section class="MusicRecommendations" data-music-nas-albums>
+    <h2>NAS 专辑</h2><div class="MusicRecommendationGrid MusicRecommendationGrid--supply">${albums.map(album=>
+      `<button class="MusicRecommendationCard" type="button" data-music-action="nas-album" data-music-album="${escapeHtml(album.name)}">
+        <span class="MusicRecommendationArtwork">${artwork(album,'MusicRecommendationImage','disc')}</span>
+        <strong>${escapeHtml(album.name)}</strong><span>${escapeHtml(album.artist || `${album.tracks.length} 首`)}</span></button>`).join('')}</div></section>`;
 }
 
 function homeContent(state, view, library) {
-  const isLocal = !view.search && view.nav === 'local';
-  if (!isLocal && !library.signedIn && !view.search) return guestState(library);
+  const localPage = view.nav === 'local';
+  const isLocal = !view.search && localPage;
+  // A NAS account is a whole source: every page except 本地音乐 reads from it.
+  const nasSource = library.nasActive === true && !localPage;
+  if (nasSource && library.nas?.status !== 'signed-in') return nasGuestState(library);
+  if (!isLocal && !nasSource && !library.signedIn && !view.search) return guestState(library);
   const collection = (library.playlists || []).concat(library.recommendations || []).find(item=>musicCollectionKey(item)===view.playlistId);
-  const tracks = isLocal ? library.localTracks||state.queue.filter(track=>!onlineTrack(track)) :
+  const nasTracks = library.nasTracks || [];
+  const tracks = localPage ? library.localTracks || state.queue.filter(track=>!onlineTrack(track)) :
+    nasSource ? nasTracks :
     view.search ? library.signedIn?library.searchTracks||[]:state.queue : view.nav === 'favorites' ? library.favorites || [] :
     view.nav === 'recent' ? library.recent || [] : collection?.tracks || library.tracks || [];
-  const recommended = !view.search && ['recommendations','albums'].includes(view.nav) && !view.playlistId && library.signedIn ? library.recommendations || [] : [];
-  const title = view.search ? '搜索结果' : isLocal ? '本地音乐' : collection?.title || ({favorites:'喜欢',recent:'最近播放',albums:'探索',playlists:'歌单'})[view.nav] || '为你推荐';
-  const terms=[library.signedIn?'':view.search,view.listQuery].filter(Boolean).map(value=>value.trim().toLocaleLowerCase());
+  const recommended = !view.search && !nasSource && ['recommendations','albums'].includes(view.nav) && !view.playlistId && library.signedIn ? library.recommendations || [] : [];
+  const title = view.search ? '搜索结果' : isLocal ? '本地音乐' :
+    nasSource ? (view.nav === 'albums' ? '探索' : view.nav === 'favorites' ? '喜欢' : view.nav === 'recent' ? '最近播放' : '群晖 NAS 音乐')
+    : collection?.title || ({favorites:'喜欢',recent:'最近播放',albums:'探索',playlists:'歌单'})[view.nav] || '为你推荐';
+  const terms=[localPage?view.search:(nasSource||!library.signedIn)?(nasSource?view.query:view.search):'',view.listQuery].filter(Boolean).map(value=>value.trim().toLocaleLowerCase());
   const visible=tracks.filter(track=>terms.every(term=>[track.title,track.artist,track.album]
     .some(value=>text(value).toLocaleLowerCase().includes(term))));
+  // Rows whose file the host could not read (an unmounted Z:, a sleeping NAS share)
+  // stay listed but unplayable until a recheck finds the volume again.
+  const unavailable=localPage?visible.filter(track=>track.available===false).length:0;
   const first = visible.find(track=>track.available!==false&&!(onlineTrack(track)&&musicMembershipBlocked(library,track.membershipBadge)));
   const favoriteCover = (view.nav==='favorites'||collection?.isLiked===true) &&
     (tracks[0] || collection);
   const firstIndex = state.queue.findIndex(track=>track.id===first?.id);
-  const local=isLocal&&Array.isArray(library.localTracks);
-  const loading=isLocal?library.localLoading:library.loading;
-  const error=isLocal?library.localError:library.error;
-  const offset=(isLocal?library.localOffset:library.offset)||0;
-  const limit=isLocal?library.localLimit||50:50;
+  // Both scoped pages come from the local library channel, one account at a time.
+  const scoped = isLocal || nasSource;
+  const local = scoped && Array.isArray(isLocal ? library.localTracks : library.nasTracks);
+  const loading = scoped ? (isLocal ? library.localLoading : library.nasLoading) : library.loading;
+  const error = scoped ? (isLocal ? library.localError : library.nasError) : library.error;
+  const offset = (scoped ? (isLocal ? library.localOffset : library.nasOffset) : library.offset) || 0;
+  const limit = scoped ? (isLocal ? library.localLimit : library.nasLimit) || 50 : 50;
+  const more = isLocal ? library.localMore : library.nasMore;
+  const total = isLocal ? library.localTotal : library.nasTotal;
   const headerArtwork = favoriteCover ? artwork(favoriteCover,'MusicPlaylistArtwork','heart') : '';
+  const albumGrid = nasSource && view.nav === 'albums' && !view.listQuery ? nasAlbumGrid(nasTracks) : '';
   return `${recommended.length ? recommendations(recommended,library) : `<header class="MusicSectionHeader"><h1${headerArtwork?' style="display:flex;align-items:center;gap:10px"':''}>${headerArtwork}${escapeHtml(title)}</h1><div class="MusicSongTab">歌曲<span>${visible.length}</span></div></header>`}
-    <div class="MusicToolbar" data-music-home-toolbar><button class="MusicPrimaryButton" type="button" data-music-action="${localTrack(first)?'local-play':onlineTrack(first)?'online-play':'play-now'}" data-music-track="${escapeHtml(first?.id)}" data-music-index="${firstIndex}" ${!first || loading || error || !isLocal&&library.busy || firstIndex<0&&!localTrack(first)&&!onlineTrack(first) ? 'disabled' : ''}>${icon('play')}播放</button>
-      <div class="MusicListSearch">${view.listSearchOpen ? `<label>${icon('search')}<input data-music-list-search maxlength="512" aria-label="搜索当前列表" placeholder="搜索当前列表" value="${escapeHtml(view.listQuery || '')}">${control('close-list-search','关闭列表搜索','close')}</label>` : `<button type="button" class="MusicTextButton" data-music-action="list-search" aria-expanded="false">${icon('search')}搜索</button>`}</div></div>
+    ${albumGrid}
+    ${albumGrid && !visible.length ? '' : `<div class="MusicToolbar" data-music-home-toolbar><button class="MusicPrimaryButton" type="button" data-music-action="${localTrack(first)?'local-play':onlineTrack(first)?'online-play':'play-now'}" data-music-track="${escapeHtml(first?.id)}" data-music-index="${firstIndex}" ${!first || loading || error || !isLocal&&!nasSource&&library.busy || firstIndex<0&&!localTrack(first)&&!onlineTrack(first) ? 'disabled' : ''}>${icon('play')}播放</button>
+      <div class="MusicListSearch">${view.listSearchOpen ? `<label>${icon('search')}<input data-music-list-search maxlength="512" aria-label="搜索当前列表" placeholder="搜索当前列表" value="${escapeHtml(view.listQuery || '')}">${control('close-list-search','关闭列表搜索','close')}</label>` : `<button type="button" class="MusicTextButton" data-music-action="list-search" aria-expanded="false">${icon('search')}搜索</button>`}</div>
+      ${isLocal?control('local-sync','同步本地文件','reset',{disabled:loading}):''}</div>
+    ${unavailable?`<div class="MusicEmptyQueue" role="status">有 ${unavailable} 首本地歌曲的文件暂时读不到，可能是所在磁盘或网络位置还没挂载。挂载后点“同步”就能继续播放。</div>`:''}
     ${loading&&!library.appending?'<p class="MusicEmptyQueue" role="status">正在加载...</p>':
-      error&&!library.appending?`<div class="MusicEmptyQueue" role="status">${escapeHtml(isLocal?'本地音乐库读取失败，请重试':musicOnlineError(error))}${control(isLocal?'local-retry':'online-retry','重试','reset')}</div>`:
-      trackTable(state,visible,visible.length?'':terms.join(' '),{library})}
-    ${!isLocal&&library.appending?`<div class="MusicLoadMore" role="status">${error?
+      error&&!library.appending?`<div class="MusicEmptyQueue" role="status">${escapeHtml(scoped?'曲库读取失败，请重试':musicOnlineError(error))}${control(scoped?'local-retry':'online-retry','重试','reset')}</div>`:
+      trackTable(state,visible,visible.length?'':terms.join(' '),{library,localView:isLocal||nasSource})}`}
+    ${!scoped&&library.appending?`<div class="MusicLoadMore" role="status">${error?
       `${escapeHtml(musicOnlineError(error))}${control('online-retry','重试','reset')}`:loading?'正在加载...':''}</div>`:''}
-    ${local?`<nav class="MusicPagination" aria-label="歌曲分页">${control('local-previous','上一页','back',{disabled:!offset||loading})}<span>第 ${Math.floor(offset/limit)+1} 页 / 共 ${library.localTotal||0} 首</span>${control('local-more','下一页','forward',{disabled:!library.localMore||loading})}</nav>`:''}`;
+    ${local?`<nav class="MusicPagination" aria-label="歌曲分页">${control('local-previous','上一页','back',{disabled:!offset||loading})}<span>第 ${Math.floor(offset/limit)+1} 页 / 共 ${total||0} 首</span>${control('local-more','下一页','forward',{disabled:!more||loading})}</nav>`:''}`;
 }
 
 function playerBar(state, library, options) {
@@ -328,17 +409,22 @@ function playerBar(state, library, options) {
 
 function playlistRail(state,view,library) {
   const playlists=view.railTab==='playlists';
+  // The rail shows one music account at a time: a NAS source never lists the
+  // imported files' queue, and its playlists come from Audio Station only.
+  const nasActive=library.nasActive===true;
+  const queue=queueForSource(state,library);
+  const collections=nasActive?(library.nasPlaylists||[]):(library.playlists||[]);
   const pending=library.loading&&!library.appending&&(view.railSearch||playlists&&view.railPlaylist);
   const error=library.error&&!library.appending&&(view.railSearch||playlists&&view.railPlaylist);
   const songs=tracks=>trackTable(state,tracks,view.railSearch?'':view.railQuery||'',{queue:!view.railSearch&&!playlists,rail:true,library});
   const body=pending?'<p role="status">正在加载歌曲</p>':error?`<p role="status">${escapeHtml(musicOnlineError(error))}${control('online-retry','重试','reset')}</p>`:
-    view.railSearch?songs(library.searchTracks||[]):!playlists?songs(state.queue):
-    (library.playlists||[]).map(item=>`<section class="MusicRailCollection"><button type="button" data-music-rail-playlist="${escapeHtml(musicCollectionKey(item))}" aria-expanded="${view.railPlaylist===musicCollectionKey(item)}">${artwork(item,'MusicRailCover')}<strong>${escapeHtml(item.title)}</strong>${icon('down')}</button>${view.railPlaylist===musicCollectionKey(item)?songs(library.tracks||[]):''}</section>`).join('')||'<p>还没有歌单</p>';
+    view.railSearch?songs(library.searchTracks||[]):!playlists?songs(queue):
+    collections.map(item=>`<section class="MusicRailCollection"><button type="button" data-music-rail-playlist="${escapeHtml(musicCollectionKey(item))}" aria-expanded="${view.railPlaylist===musicCollectionKey(item)}">${artwork(item,'MusicRailCover')}<strong>${escapeHtml(item.title)}</strong>${icon('down')}</button>${view.railPlaylist===musicCollectionKey(item)?songs(library.tracks||[]):''}</section>`).join('')||`<div class="MusicEmptyQueue">${nasActive?'NAS 里还没有歌单':'还没有歌单'}</div>`;
   return `<div class="MusicPlaylistRail" data-music-panel="queue" data-music-rail><aside class="MusicPanel MusicQueuePanel" aria-label="歌单 / 队列">
     <header><div><h2>歌单 / 队列</h2><p>PLAYLISTS · QUEUE</p></div>${control('rail-pin','固定歌单面板','pin',{active:view.railPinned,extra:`aria-pressed="${!!view.railPinned}"`})}${control('close-panel','关闭歌单','close')}</header>
     <form class="MusicRailSearch" data-music-rail-search-form>${icon('search')}<input data-music-rail-search aria-label="搜索所有歌曲" placeholder="搜索所有歌曲" maxlength="512" value="${escapeHtml(view.railQuery||'')}">${control('rail-clear-search','清空搜索','close',{extra:view.railQuery?'':'hidden'})}</form>
     <div class="MusicRailTabs" role="tablist" aria-label="歌单 / 队列">${[['queue','当前队列'],['playlists','我的歌单']].map(([tab,label])=>`<button type="button" role="tab" data-music-rail-tab="${tab}" aria-selected="${(view.railTab||'queue')===tab}">${label}</button>`).join('')}</div>
-    ${playlists?`<div class="MusicRailLibrary"><span>在线音乐歌单</span>${control('rail-refresh','刷新歌单','reset',{disabled:!library.signedIn||library.loading||library.busy})}</div>`:''}
+    ${playlists?`<div class="MusicRailLibrary"><span>${nasActive?'NAS 歌单':'在线音乐歌单'}</span>${control('rail-refresh','刷新歌单','reset',{disabled:!nasActive&&(!library.signedIn||library.loading||library.busy)})}</div>`:''}
     <div class="MusicPanelBody">${body}${library.appending&&library.loading?'<div class="MusicLoadMore" role="status">正在加载...</div>':''}${library.appending&&library.error?`<div class="MusicLoadMore" role="status">${escapeHtml(musicOnlineError(library.error))}${control('online-retry','重试','reset')}</div>`:''}</div></aside></div>`;
 }
 
@@ -347,8 +433,9 @@ function panel(state, view, preferences, background, library) {
   const dismiss='<button class="MusicPanelDismiss" type="button" tabindex="-1" data-music-action="close-panel" aria-label="关闭面板"></button>';
   if(view.panel==='lyrics')return dismiss+musicPlayerPanel(state,view,preferences,background);
   if(view.screen==='player')return (view.railPinned?'':dismiss)+playlistRail(state,view,library);
+  const queue=queueForSource(state,library);
   return `${dismiss}<aside class="MusicPanel MusicQueuePanel" data-music-panel="queue" aria-label="播放队列">
-    <header><h2>播放队列</h2>${control('clear-queue','清空播放列表','remove',{disabled:!state.queue.length})}${control('close-panel','关闭面板','close')}</header><div class="MusicPanelBody">${trackTable(state,state.queue,'',{queue:true})}</div></aside>`;
+    <header><h2>播放队列</h2>${control('clear-queue','清空播放列表','remove',{disabled:!queue.length})}${control('close-panel','关闭面板','close')}</header><div class="MusicPanelBody">${trackTable(state,queue,'',{queue:true})}</div></aside>`;
 }
 
 export function musicDesktopPage(controls={pending:true},tab='settings') {
@@ -416,3 +503,4 @@ export function updateMusicPlayback(root, state, {seeking=false} = {}) {
   }
   for (const row of root.querySelectorAll('[data-music-track-id]')) row.classList.toggle('is-current',row.dataset.musicTrackId === state.current?.id);
 }
+

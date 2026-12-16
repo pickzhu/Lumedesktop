@@ -3,6 +3,7 @@
 #include "core/settings/file_store.h"
 #include "core/ui/music_page_protocol.h"
 #include "apps/shell/native_material_request.h"
+#include "platform/windows/music_desktop_controls.h"
 
 #include <windows.h>
 
@@ -51,6 +52,9 @@ public:
     // False reports load/runtime/SMTC failure; State describes partial success.
     bool Restore();
     void SetMaterialSelectionHandler(NativeMaterialSelectionHandler);
+    // Cover bytes for tracks whose artwork is not inside a local file
+    // (account imports). UI thread only.
+    void SetArtworkFallback(platform::windows::MusicArtworkFallback);
     std::optional<std::wstring> HandleMaterialSelection(const NativeMaterialRequest&);
     // external: the snapshot is of another program's playback (see
     // MusicDesktopControls::SetExternal).

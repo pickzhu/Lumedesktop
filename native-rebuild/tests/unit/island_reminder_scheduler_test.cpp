@@ -53,6 +53,74 @@ void Care() {
     Check(notices.size() == 2 && Has(notices, IslandReminderKind::Water) && Has(notices, IslandReminderKind::Stand),
         "active water and stand intervals issue one notice each");
     Check(f.Poll().empty(), "repeated ticks never replay due reminders");
+
+    // Water is wall-clock: an idle desk does not restart or hold the hour.
+    Fixture idle;
+    idle.p.waterEnabled = idle.p.standEnabled = true;
+    idle.p.waterIntervalMinutes = idle.p.standIntervalMinutes = 15;
+    idle.Poll(); idle.tick.idleMs = IslandReminderScheduler::IdleBreakMillis;
+    const auto idleNotices = idle.Advance(15);
+    Check(Has(idleNotices, IslandReminderKind::Stand) && Has(idleNotices, IslandReminderKind::Water),
+        "idle does not pause either hour");
+    Check(idle.Advance(15).size() == 2, "both hours keep repeating while the desk is idle");
+
+    // A short lock only pauses the sitting timer; it never restarts it.
+    Fixture shortLock;
+    shortLock.p.waterEnabled = shortLock.p.standEnabled = true;
+    shortLock.p.waterIntervalMinutes = shortLock.p.standIntervalMinutes = 60;
+    shortLock.Poll(); shortLock.Advance(40);
+    shortLock.tick.locked = true; shortLock.Advance(5); shortLock.tick.locked = false;
+    shortLock.Poll();
+    Check(shortLock.Advance(14).empty(), "a five-minute lock pauses sitting without restarting it");
+    notices = shortLock.Advance(1);
+    Check(Has(notices, IslandReminderKind::Water) && !Has(notices, IslandReminderKind::Stand),
+        "water keeps its own hour through a short lock; sitting is still five minutes short");
+    Check(Has(shortLock.Advance(5), IslandReminderKind::Stand),
+        "a short lock resumes the sitting hour where it stopped");
+
+    // A lock of ten minutes or more is a real break: only sitting starts over.
+    Fixture longLock;
+    longLock.p.waterEnabled = longLock.p.standEnabled = true;
+    longLock.p.waterIntervalMinutes = longLock.p.standIntervalMinutes = 60;
+    longLock.Poll(); longLock.Advance(40);
+    longLock.tick.locked = true; longLock.Advance(11); longLock.tick.locked = false;
+    longLock.Poll();
+    const auto afterBreak = longLock.Advance(9);
+    Check(afterBreak.size() == 1 && afterBreak.front().kind == IslandReminderKind::Water,
+        "a ten-minute lock leaves water due and restarts sitting");
+    const auto resumedSitting = longLock.Advance(51);
+    Check(resumedSitting.size() == 1 && resumedSitting.front().kind == IslandReminderKind::Stand,
+        "sitting starts a fresh hour after the long lock");
+
+    // Never locking still gives a sitting reminder every hour.
+    Fixture continuous;
+    continuous.p.standEnabled = true; continuous.p.standIntervalMinutes = 60;
+    continuous.Poll();
+    Check(Has(continuous.Advance(60), IslandReminderKind::Stand), "an hour without locking still reminds to move");
+    Check(continuous.Advance(59).empty() && Has(continuous.Advance(1), IslandReminderKind::Stand),
+        "the sitting hour repeats while the screen stays unlocked");
+
+    // A long heartbeat gap is a break (sleep, lid closed); a short one pauses.
+    Fixture gap;
+    gap.p.waterEnabled = gap.p.standEnabled = true;
+    gap.p.waterIntervalMinutes = gap.p.standIntervalMinutes = 60;
+    gap.Poll(); gap.Advance(40);
+    gap.tick.nowMs += 30 * Minute; gap.Poll();
+    Check(gap.Advance(20).size() == 1, "a sleep gap restarts sitting but keeps the water hour");
+    Check(gap.Advance(40).size() == 1, "both timers resume after a long gap");
+
+    // Water holds while locked, including through several hours, and is never
+    // spent more than once or counted multiple times.
+    Fixture overnight;
+    overnight.p.waterEnabled = true; overnight.p.waterIntervalMinutes = 60; overnight.p.waterGoal = 8;
+    overnight.Poll(); overnight.Advance(50);
+    overnight.tick.locked = true; overnight.Advance(180); overnight.tick.locked = false;
+    notices = overnight.Poll();
+    Check(notices.size() == 1 && notices.front().kind == IslandReminderKind::Water,
+        "a long lock holds one water reminder instead of stacking or losing it");
+    Check(overnight.Advance(59).empty() && Has(overnight.Advance(1), IslandReminderKind::Water),
+        "water returns to its normal hour after the held reminder");
+
     f.p.waterEnabled = false; f.p.standEnabled = false;
     Check(f.Poll().empty() && f.Advance(30).empty(), "child switches disable their own delivery");
     f.p.waterEnabled = true;
@@ -67,20 +135,6 @@ void Care() {
     goal.Poll(); Check(goal.Advance(60).size() == 1, "daily water goal limits reminders, not claimed consumption");
     ++goal.tick.localDay;
     Check(goal.Advance(15).size() == 1, "water reminder budget resets on the next local day");
-
-    Fixture absent;
-    absent.p.waterEnabled = absent.p.standEnabled = true; absent.p.waterIntervalMinutes = absent.p.standIntervalMinutes = 15;
-    absent.Poll(); absent.Advance(14); absent.tick.idleMs = IslandReminderScheduler::IdleBreakMillis;
-    Check(absent.Advance(20).empty(), "idle time never accumulates a sitting interval or emits a backlog");
-    absent.tick.idleMs = 0;
-    Check(absent.Advance(14).empty() && absent.Advance(1).size() == 2, "returning from idle requires a full active interval");
-    absent.tick.locked = true;
-    Check(absent.Advance(30).empty(), "lock screen suppresses care reminders");
-    absent.tick.locked = false;
-    Check(absent.Advance(14).empty(), "unlock does not replay the time spent locked");
-    absent.tick.nowMs += 8 * Hour;
-    Check(absent.Poll().empty() && absent.Advance(14).empty(), "sleep/resume gaps discard elapsed time instead of bursting");
-    Check(absent.Advance(1).size() == 2, "normal active timing resumes after wake");
 }
 void Sleep() {
     Fixture f;
@@ -108,7 +162,24 @@ void Sleep() {
     locked.p = wake.p; locked.tick.minuteOfDay = 22 * 60 + 59; locked.Poll(); locked.tick.locked = true;
     Check(locked.Advance(1).empty(), "locked bedtime trigger is suppressed");
     locked.tick.locked = false;
-    Check(locked.Poll().empty(), "unlocking in the same minute does not replay the locked trigger");
+    Check(Has(locked.Poll(), IslandReminderKind::Sleep), "unlocking inside the grace window still delivers the bedtime reminder");
+
+    Fixture idle;
+    idle.p = wake.p; idle.tick.minuteOfDay = 22 * 60 + 59; idle.Poll();
+    idle.tick.idleMs = IslandReminderScheduler::IdleBreakMillis;
+    Check(Has(idle.Advance(1), IslandReminderKind::Sleep),
+        "watching a video without input does not suppress the bedtime reminder");
+
+    Fixture grace;
+    grace.p = wake.p; grace.tick.minuteOfDay = 22 * 60 + 59; grace.Poll(); grace.tick.locked = true;
+    grace.Advance(20); grace.tick.locked = false;
+    Check(Has(grace.Poll(), IslandReminderKind::Sleep),
+        "unlocking twenty minutes late still delivers inside the widened grace window");
+
+    Fixture tooLate;
+    tooLate.p = wake.p; tooLate.tick.minuteOfDay = 22 * 60 + 59; tooLate.Poll(); tooLate.tick.locked = true;
+    tooLate.Advance(45); tooLate.tick.locked = false;
+    Check(tooLate.Poll().empty(), "unlocking after the grace window never replays an old bedtime");
 }
 void OffWork() {
     static_assert(static_cast<int>(IslandReminderKind::TemperatureDrop) == 5 &&

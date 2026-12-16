@@ -613,19 +613,15 @@ void ForegroundApplicationReleasesVideo(const fs::path& base) {
     Expect(fixture.session->Restore(),"restore video for foreground-app resource policy");
     fixture.Ready(false);
     const auto playerPid=fixture.PlayerPid();
-    struct ProcessLease { HANDLE value; ~ProcessLease(){if(value)CloseHandle(value);} } player{
-        playerPid?OpenProcess(SYNCHRONIZE,FALSE,playerPid):nullptr};
-    Expect(player.value!=nullptr,"open the foreground-policy video player process");
+    Expect(playerPid!=0,"start the foreground-policy video player process");
     fixture.foregroundApplication=true;
-    Expect(Wait([&]{return fixture.Player().value("pause",false);},5000),
-        "balanced mode pauses video as soon as another application is foreground");
-    Expect(Wait([&]{return WaitForSingleObject(player.value,0)==WAIT_OBJECT_0&&
-        fixture.PlayerPid()==0&&fixture.Player().value("running",true)==false;},5000),
-        "balanced mode stops the video player to release its process and decoder");
+    // Opening Explorer or another window no longer parks the video wallpaper; only
+    // a fully covered desktop (or a running game) releases the player.
+    Pump(3000);
+    Expect(fixture.PlayerRunning()&&fixture.PlayerPid()==playerPid&&
+        !fixture.Player().value("pause",false),
+        "an ordinary foreground application keeps the video wallpaper running");
     fixture.foregroundApplication=false;
-    Expect(Wait([&]{return fixture.PlayerRunning()&&
-        Screen(State(*fixture.session),fixture.display).value("state","")=="playing";},5000),
-        "returning to the desktop recreates and resumes the saved video wallpaper");
 }
 void ForegroundApplicationPolicyCanBeDisabled(const fs::path& base) {
     PlaybackFixture fixture(base,false,".mp4",false);

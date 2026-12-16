@@ -328,7 +328,7 @@ struct WallpaperMediaServer::Impl {
                 if((*it)->done){if((*it)->thread.joinable())(*it)->thread.join();it=clients.erase(it);}
                 else ++it;
             }
-            if(clients.size()>=16||stopping){closesocket(socket);continue;}
+            if(clients.size()>=64||stopping){closesocket(socket);continue;}
             auto created=std::make_unique<Client>();created->socket=socket;
             auto* client=created.get();
             clients.push_back(std::move(created));
