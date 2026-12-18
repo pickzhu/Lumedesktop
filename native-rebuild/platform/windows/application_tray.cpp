@@ -2,13 +2,11 @@
 #include "platform/windows/lume_window_ids.h"
 #include "platform/windows/widget_ui/LumeWidgetMenu.h"
 #include "platform/windows/lume_resource.h"
-#include "platform/windows/shell_activation.h"
 #include <shellapi.h>
 #include <utility>
 namespace lume::platform::windows {
 namespace {
 constexpr UINT kTrayMessage = WM_APP + 41;
-constexpr UINT kLoginMessage = WM_APP + 44;
 constexpr UINT_PTR kHeartbeatTimer = 0x7b5;
 constexpr const wchar_t* kTrayClass = lume::window_ids::TrayClass;
 }
@@ -49,9 +47,8 @@ bool ApplicationTray::ShowNotice(const std::wstring& title, const std::wstring& 
     return Shell_NotifyIconW(NIM_MODIFY,&notice)!=FALSE;
 }
 bool ApplicationTray::Create(HINSTANCE instance, std::function<void(TrayAction)> handler,
-    std::function<void(const std::wstring&)> loginCallback,std::function<void()> heartbeat) {
+    std::function<void()> heartbeat) {
     handler_ = std::move(handler);
-    loginCallback_ = std::move(loginCallback);
     heartbeat_ = std::move(heartbeat);
     WNDCLASSW wc{}; wc.hInstance=instance; wc.lpfnWndProc=WindowProc; wc.lpszClassName=kTrayClass;
     if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
@@ -70,23 +67,6 @@ LRESULT CALLBACK ApplicationTray::WindowProc(HWND hwnd,UINT message,WPARAM wpara
     auto* self=reinterpret_cast<ApplicationTray*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if (!self) return DefWindowProcW(hwnd,message,wparam,lparam);
     if (message == RegisterWindowMessageW(L"TaskbarCreated")) { self->AddIcon(); return 0; }
-    if (message == WM_COPYDATA) {
-        if (!self->loginCallback_ || !lparam || self->pendingLogins_.size() >= 4) return 0;
-        const auto value = DecodeLoginActivation(*reinterpret_cast<const COPYDATASTRUCT*>(lparam));
-        if (!value) return 0;
-        self->pendingLogins_.push_back(*value);
-        if (!PostMessageW(hwnd, kLoginMessage, 0, 0)) { self->pendingLogins_.pop_back(); return 0; }
-        return 1;
-    }
-    if (message == kLoginMessage) {
-        if (!self->pendingLogins_.empty()) {
-            const auto value = std::move(self->pendingLogins_.front());
-            self->pendingLogins_.pop_front();
-            const auto callback = self->loginCallback_;
-            if (callback) callback(value);
-        }
-        return 0;
-    }
     if(message==WM_TIMER&&wparam==kHeartbeatTimer) {
         if(self->heartbeat_)self->heartbeat_();
         return 0;

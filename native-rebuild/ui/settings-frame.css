@@ -230,11 +230,13 @@ details[open] > summary.settings-group__head::after { transform: rotate(45deg); 
 .dock-display-row .island-appearance__segments,
 .dock-position-row .island-appearance__segments { flex-wrap: wrap; justify-content: flex-end; max-width: 68%; }
 .dock-display-row [data-dock-screen],
+[data-dock-summon-mode-row] [data-dock-summon-mode],
 .dock-position-row [data-dock-position] { flex: 0 0 auto; }
 .settings-screen-name { overflow-wrap: anywhere; }
 .dock-display-row + .settings-screen-name { margin: -12px 0 8px; text-align: end; }
-[data-dock-running-style][hidden],
+[data-dock-running-style][hidden], [data-dock-summon-mode-row][hidden],
 .dock-summon-shortcut-row[hidden], [data-dock-position-offset-row][hidden] { display: none !important; }
+.dock-summon-edge-hint { margin: 0 0 12px; color: var(--row-muted, #a4a8b3); font-size: 12px; line-height: 1.45; }
 .island-appearance__row,
 .settings--sidebar:not(.settings--island) .settings-group .setting-row { padding: 12px 0; margin: 0; }
 .settings--sidebar:not(.settings--island) .settings-group .setting-row { min-height: 72px; padding-block: 20px; }

@@ -120,6 +120,7 @@ struct WindowsAudioEngine::Impl {
         }
         flac = std::make_unique<HttpFlacDecoder>();
         if (!flac->Open(wide)) flac.reset();
+        diagDecoder = flac ? 1 : 2;
         if (!flac && FAILED(MFCreateSourceReaderFromURL(wide.c_str(), nullptr, &reader))) return false;
         ComPtr<IMFMediaType> actual;
         bool ready = flac || (SUCCEEDED(reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE)) &&
@@ -338,9 +339,12 @@ struct WindowsAudioEngine::Impl {
         const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::unique_lock lock(mutex);
         for (;;) {
+            diagStage = 1;
             condition.wait(lock, [this] { return stopping || playing || preparing; });
             if (stopping) break;
+            ++diagIterations;
             for (auto& buffer : buffers) {
+                diagStage = 2;
                 if (buffer.queued && (buffer.header.dwFlags & WHDR_DONE)) {
                     completed = std::max(completed, buffer.firstFrame + buffer.frames);
                     waveOutUnprepareHeader(output, &buffer.header, sizeof(buffer.header));
@@ -358,6 +362,7 @@ struct WindowsAudioEngine::Impl {
                         seekTarget.reset();
                         const auto source = reader;
                         const auto seekGeneration = generation;
+                        diagStage = 3;
                         lock.unlock();
                         const auto hr = flac ? flac->Seek(static_cast<double>(value.hVal.QuadPart) / 10000000.0) :
                             source->SetCurrentPosition(GUID{}, value);
@@ -365,6 +370,10 @@ struct WindowsAudioEngine::Impl {
                         if (stopping || seekGeneration != generation) break;
                         if (FAILED(hr)) { failed = true; break; }
                         discardBefore = value.hVal.QuadPart;
+                        diagTarget = value.hVal.QuadPart;
+                        diagTimestamp = 0;
+                        diagReads = 0;
+                        diagDiscarded = 0;
                     }
                     ComPtr<IMFSample> sample;
                     DWORD flags = 0;
@@ -375,6 +384,7 @@ struct WindowsAudioEngine::Impl {
                     // seek or stop happened meanwhile.
                     const auto source = reader;
                     const auto readGeneration = generation;
+                    diagStage = 4;
                     lock.unlock();
                     const auto hr = flac ? flac->Read(&sample, &flags, &timestamp) :
                         source->ReadSample(kAudioStream, 0, nullptr, &flags, &timestamp, &sample);
@@ -385,6 +395,8 @@ struct WindowsAudioEngine::Impl {
                         break;
                     }
                     end = (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0;
+                    ++diagReads;
+                    diagTimestamp = timestamp;
                     pending.clear();
                     pendingOffset = 0;
                     if (sample) {
@@ -418,6 +430,7 @@ struct WindowsAudioEngine::Impl {
                                         format.nSamplesPerSec / 10000000.0)),
                                     pending.size() / format.nChannels);
                                 pendingOffset = static_cast<std::size_t>(skip) * format.nChannels;
+                                diagDiscarded += skip;
                             }
                             if (pendingOffset < pending.size()) {
                                 basePosition = static_cast<double>(timestamp) / 10000000.0 +
@@ -440,6 +453,7 @@ struct WindowsAudioEngine::Impl {
                 buffer.header = {};
                 buffer.header.lpData = reinterpret_cast<LPSTR>(buffer.pcm.data());
                 buffer.header.dwBufferLength = static_cast<DWORD>(count * sizeof(std::int16_t));
+                diagStage = 5;
                 if (waveOutPrepareHeader(output, &buffer.header, sizeof(buffer.header)) != MMSYSERR_NOERROR ||
                     waveOutWrite(output, &buffer.header, sizeof(buffer.header)) != MMSYSERR_NOERROR) {
                     failed = true;
@@ -465,7 +479,11 @@ struct WindowsAudioEngine::Impl {
             }
             // Preroll has no audible buffers to pace. Continue decoding without
             // adding 10 ms per four discarded packets on a distant seek.
-            if (discardBefore && !end && !failed && (playing || preparing)) continue;
+            if (discardBefore && !end && !failed && (playing || preparing)) {
+                diagStage = 7;
+                continue;
+            }
+            diagStage = 6;
             condition.wait_for(lock, std::chrono::milliseconds(10),
                 [this] { return stopping || (!playing && !preparing); });
         }
@@ -492,6 +510,15 @@ struct WindowsAudioEngine::Impl {
     bool preparing = false, prepared = false, followSeek = false;
     UINT32 sourceChannels = 2, sourceBits = 16;
     double duration = 0, basePosition = 0, volume = 1;
+    // Diagnostic counters for the host trace: how the clock moved after a seek.
+    std::uint64_t diagReads = 0, diagDiscarded = 0;
+    long long diagTimestamp = 0, diagTarget = 0;
+    // Where the decode thread currently sits, so a stalled seek can be named.
+    // 1 waiting, 2 buffer housekeeping, 3 decoder seek, 4 decoder read,
+    // 5 queueing PCM, 6 idle wait, 7 preroll discard loop.
+    std::atomic<int> diagStage{0};
+    std::atomic<unsigned long long> diagIterations{0};
+    int diagDecoder = 0;  // 1 dr_flac, 2 Media Foundation
     // Target of the sample taper; the decode thread walks `gain` towards it.
     std::atomic<double> fade{1.0};
     // Owned by the decode thread (guarded by mutex): current taper gain, and
@@ -639,6 +666,30 @@ AudioAnalysis WindowsAudioEngine::Analysis() const {
             buffer.frames - offset, impl_->format.nChannels, impl_->volume);
     }
     return {};
+}
+
+EngineDiagnostics WindowsAudioEngine::Diagnostics() const {
+    std::lock_guard lock(impl_->mutex);
+    EngineDiagnostics value;
+    value.loaded = impl_->loaded;
+    value.playing = impl_->playing;
+    value.paused = impl_->pausing;
+    value.failed = impl_->failed;
+    value.ending = impl_->end;
+    value.discardPending = impl_->discardBefore.has_value();
+    value.duration = impl_->duration;
+    value.lastTimestamp = impl_->diagTimestamp;
+    value.discardTarget = impl_->diagTarget;
+    value.reads = impl_->diagReads;
+    value.discardedReads = impl_->diagDiscarded;
+    value.stage = impl_->diagStage.load();
+    value.iterations = impl_->diagIterations.load();
+    value.decoder = impl_->diagDecoder;
+    if (impl_->loaded && impl_->format.nSamplesPerSec) {
+        const auto frames = std::min(impl_->OutputFrames(), impl_->submitted);
+        value.position = impl_->basePosition + static_cast<double>(frames) / impl_->format.nSamplesPerSec;
+    }
+    return value;
 }
 
 }  // namespace lume::music

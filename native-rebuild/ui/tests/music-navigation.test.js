@@ -37,9 +37,14 @@ test('the archived player preserves a standalone panel anchor',()=>{
   assert.equal(leaveMusic({...initialState(),view:'music'}).view,'home');
 });
 
-test('production navigation rejects the player and opens only desktop music settings',()=>{
+test('production navigation keeps both the player and the desktop music settings reachable',()=>{
   const widgets={...initialState(),view:'widgets',history:['home','desktopBeauty']};
-  assert.equal(reduce(widgets,{type:'navigate',view:'music'}),widgets);
+  const player=reduce(widgets,{type:'navigate',view:'music'});
+  assert.equal(player.view,'music');
+  // The player remembers the panel it was opened from, and leaving it restores
+  // that panel instead of dropping the user on an unrelated page.
+  assert.equal(player.musicReturn.view,'widgets');
+  assert.equal(reduce(player,{type:'music-leave'}).view,'widgets');
   const desktop=reduce(widgets,{type:'navigate',view:'musicDesktop'});
   assert.equal(desktop.view,'musicDesktop');
   assert.deepEqual(desktop.history,['home','desktopBeauty','widgets']);

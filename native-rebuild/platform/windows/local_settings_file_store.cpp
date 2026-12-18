@@ -73,7 +73,6 @@ bool Writable(const std::filesystem::path& folder);
 constexpr wchar_t DataKey[] = L"Software\\Lume";
 constexpr wchar_t DataValue[] = L"DataDirectory";
 constexpr wchar_t PendingValue[] = L"PendingDataDirectory";
-constexpr wchar_t AccountValue[] = L"AccountDirectory";
 std::wstring ModuleFolder() {
     wchar_t module[32768]{};
     const DWORD length = GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
@@ -320,13 +319,8 @@ std::string TransferData(const fs::path& from, const fs::path& to) {
         }
         ++published;
     }
-    // The Windows login store is bound to its original path. Preserve that
-    // location for pre-existing custom profiles rather than copying its bytes.
-    if (error.empty() && ReadRegistry(AccountValue).empty()) {
-        const auto account = GetAccountRootPath();
-        if (account.empty() || !WriteRegistry(AccountValue, fs::u8path(account).wstring()))
-            error = "data-directory-save";
-    }
+    // The account store is gone, so nothing outside the moved folder pins its
+    // old location any more.
     if (error.empty() && !WriteRegistry(DataValue, to.wstring())) error = "data-directory-save";
     if (!error.empty()) {
         while (published) DeleteFileW((to / files[--published]).c_str());
@@ -387,18 +381,5 @@ bool ApplyPendingDataMoveFor(const std::wstring& programFolder, std::string& err
 }
 std::string GetApplicationSettingsPath() { return PreferencesPath(L"application-settings.json"); }
 std::string GetDiagnosticsPath() { return PreferencesPath(L"diagnostics.json"); }
-std::string GetAccountRootPath() {
-    fs::path account = ReadRegistry(AccountValue);
-    std::error_code ec;
-    if (account.empty()) {
-        const auto existing = DataRootWide() / L"Account";
-        const auto local = LegacyDataRoot();
-        account = !ReadRegistry(DataValue).empty() && fs::is_directory(existing, ec)
-                    ? existing : local.empty() ? fs::path{} : local / L"Account";
-    }
-    if (!account.is_absolute()) return {};
-    fs::create_directories(account, ec);
-    return ec ? std::string{} : Utf8Path(account);
-}
 
 }  // namespace lume::platform::windows

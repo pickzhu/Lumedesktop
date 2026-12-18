@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -24,6 +25,13 @@ namespace {
 
 bool OnlineTrack(const music::Track& track) {
     return track.source.empty() || track.source == "online:" + track.id;
+}
+
+// Fixed three decimals: log lines stay greppable and never carry providers' text.
+std::string Seconds(double value) {
+    char buffer[32];
+    snprintf(buffer, sizeof buffer, "%.3f", value);
+    return buffer;
 }
 
 std::string_view TrackProvider(const music::Track& track) {
@@ -920,6 +928,11 @@ private:
             return false;
         }
         if (!reply->error.empty()) {
+            // The host owns the decoder clock, so a silent stall never shows up
+            // here otherwise; keep the reply code and the sent target.
+            platform::windows::diag::Log("music", std::string("host reply error=") + reply->error + " action=" + action +
+                " value=" + Seconds(position) + " playing=" + (reply->playing ? "1" : "0") +
+                " position=" + Seconds(reply->position));
             if (std::string_view(action) == "load" && reply->error == "load-failed" && DowngradeQuality(target)) {
                 DropHost();
                 return false;

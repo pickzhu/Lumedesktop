@@ -2,6 +2,7 @@ import {initialIslandState,reduceIslandState,unavailableIslandState} from './isl
 import {dockAnimationDurationDefault,dockReflectionDefaults,dockSummonModeDefault,dockSummonShortcutDefault} from './dock.js';
 import {initialSystemFeatureState,reduceSystemFeatureState,unavailableSystemFeatureState} from './system-feature-state.js';
 export {taskbarDisplayedPreferences} from './system-feature-state.js';
+import {enterMusic, leaveMusic} from "./music-navigation.js";
 
 const emptyWallpaperEngagement = (revision = -1) => ({
   revision,id:"",status:"idle",likes:null,downloads:null,liked:false,canLike:false,busy:false,error:"",
@@ -12,6 +13,7 @@ const leavingWallpaperEngagement = (state,view) => state.view==="wallpaperDetail
 export const initialState = () => ({
   view: "home",
   history: [],
+  musicReturn: null,
   slide: 0,
   query: "",
   clock: { enabled: false, style: "welfare", material: "none" },
@@ -73,7 +75,6 @@ export const initialState = () => ({
     download:{id:"",status:"idle",received:0,total:0,error:""},downloadQueue:[],pauseFullscreen:false,weatherFollow:false},
   wallpaperStatus:"loading",wallpaperRequestRevision:null,wallpaperCatalogRequested:false,
   wallpaperEngagement:emptyWallpaperEngagement(),
-  wallpaperAccount:{revision:-1,status:"signed-out",id:""},
   wallpaperBrowse:{local:{kind:"all",query:"",page:1},official:{kind:"video",query:"",page:1}},
   wallpaperSelection:null,wallpaperDisplay:"",wallpaperSearchPage:1,wallpaperPanel:null,wallpaperApplyTarget:"display",
   status: "loading",
@@ -110,6 +111,7 @@ const views = [
   "dynamicIsland",
   "search",
   "wallpaperDetail",
+  "music",
   "musicDesktop",
   "applicationSettings",
   "unavailable",
@@ -153,16 +155,26 @@ export function reduce(state, event) {
     }
     case "navigate":
       if(event.view==="musicDesktop"&&state.view==="musicDesktop")return state;
+      if (event.view === "music") return enterMusic(state.view==="wallpaperDetail"
+        ? {...state,wallpaperEngagement:leavingWallpaperEngagement(state,"music")} : state);
+      if (state.view === "music" && event.view !== "applicationSettings") {
+        const panel={...leaveMusic(state),history:[...(state.musicReturn?.history || []),state.musicReturn?.view || "home"]};
+        return views.includes(event.view)?{...panel,view:event.view,musicReturn:null,
+          query:event.query ?? panel.query,wallpaperSearchPage:event.query!==undefined?1:panel.wallpaperSearchPage}:state;
+      }
       return views.includes(event.view)
         ? {
             ...state,
             view: event.view,
             wallpaperEngagement:leavingWallpaperEngagement(state,event.view),
             history: [...state.history, state.view],
+            musicReturn:state.view === "music" && event.view !== "applicationSettings" ? null : state.musicReturn,
             query: event.query ?? state.query,
             wallpaperSearchPage:event.query !== undefined ? 1 : state.wallpaperSearchPage,
           }
         : state;
+    case "music-leave":
+      return leaveMusic(state);
     case "back":
       {
         const view=state.history.at(-1) || "home";
@@ -171,6 +183,7 @@ export function reduce(state, event) {
         view,
         wallpaperEngagement:leavingWallpaperEngagement(state,view),
         history: state.history.slice(0, -1),
+        musicReturn:view==="music"?state.musicReturn:null,
       };
       }
     case "carousel":
@@ -242,14 +255,7 @@ export function reduce(state, event) {
         const {version,type,...wallpaperEngagement}=m;
         return {...state,wallpaperEngagement};
       }
-      if(m.type==="account-state") {
-        if(m.revision<state.wallpaperAccount.revision)return state;
-        const id=m.status==="signed-in" ? m.profile.id : "";
-        const changed=id!==state.wallpaperAccount.id || m.status!==state.wallpaperAccount.status;
-        return {...state,wallpaperAccount:{revision:m.revision,status:m.status,id},
-          wallpaperEngagement:changed ? {...state.wallpaperEngagement,liked:false,canLike:false,busy:false}
-            : state.wallpaperEngagement};
-      }
+      if(m.type==="account-state") return state;
       if(m.type==="wallpaper-progress") {
         const current=state.wallpaper.download;
         if(current.status!=="running" || current.id!==m.download.id ||

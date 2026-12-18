@@ -33,7 +33,7 @@ set(lume_acceptance_probe_targets
   lume-webview-page-window-test lume-organizer-icon-fixture lume-ui-integrity-test
   lume-application-settings-protocol-test
   lume-application-settings-file-test lume-application-settings-session-test
-  lume-local-settings-file-store-test lume-desktop-settings-account-test
+  lume-local-settings-file-store-test
   lume-control-center-native-test lume-application-tray-menu-test
   lume-desktop-dock-settings-test lume-dock-context-menu-test
   lume-dock-interaction-test lume-dock-application-layer-test

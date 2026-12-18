@@ -2,9 +2,9 @@ import { escapeHTML as h, back, toggle } from "./dom.js";
 import { modules, widgets, localizedItem } from "./catalog.js";
 import { t } from "./localization.js";
 import { wallpaperCollection, selectedWallpaper,
-  wallpaperPages, wallpaperPageSize, wallpaperBytes, wallpaperDownloadActive, wallpaperNotice, wallpaperError, wallpaperEngagementError,
+  wallpaperPages, wallpaperPageSize, wallpaperBytes, wallpaperDownloadActive, wallpaperNotice, wallpaperError,
   wallpaperAssetFallbackUrl, wallpaperAssetPreferredUrl, wallpaperHomeItems,
-  wallpaperHeroImageUrl, wallpaperThumbnailUrl, selectedWallpaperEngagement, canLikeWallpaper } from "./wallpapers.js";
+  wallpaperHeroImageUrl, wallpaperThumbnailUrl } from "./wallpapers.js";
 import { searchCatalog, taskbarDisplayedPreferences, organizerDisplayedEnabled } from "./state.js";
 import { organizerStatus } from "./organizer.js";
 // The first home paint must not wait for the native catalog snapshot. The last
@@ -312,12 +312,7 @@ function wallpaperSettings(state,item) {
   const open=state.wallpaperPanel==="settings";
   const imageMarkup=image?`<img data-wallpaper-preview data-wallpaper-asset-source="${h(imageSource)}" src="${h(image)}"${fallback ? ` data-wallpaper-fallback-src="${h(fallback)}"` : ""} alt="">`:"";
   const unavailable=`<span data-wallpaper-info-fallback="true"${image ? " hidden" : ""}>${t("暂无预览图","Preview unavailable")}</span>`;
-  const engagement=selectedWallpaperEngagement(state,item);
-  const ready=engagement?.status==="ready" && !engagement.error;
-  const totals=item.officialId ? [
-    ["likes","heart",t("喜欢总数","Likes")],["downloads","download",t("下载总数","Downloads")],
-  ].map(([key,icon,label])=>`<div data-wallpaper-count="${key}"><span title="${label}" aria-label="${label}">${wallpaperIcon(icon)}</span><strong>${ready ? engagement[key] ?? "--" : "--"}</strong></div>`).join("") : "";
-  return `<aside class="wallpaper-info-sidebar" id="wallpaper-info-sidebar" data-wallpaper-overlay="settings" tabindex="-1" aria-label="${t("壁纸设置","Wallpaper settings")}"${open?"":" hidden"}><div class="wallpaper-info-thumbnail">${imageMarkup}${unavailable}<div class="wallpaper-info-overlay"><h3 title="${h(item.title)}">${h(item.title)}</h3><div class="wallpaper-info-meta">${wallpaperMetadata(item)}${totals}</div></div></div></aside>`;
+  return `<aside class="wallpaper-info-sidebar" id="wallpaper-info-sidebar" data-wallpaper-overlay="settings" tabindex="-1" aria-label="${t("壁纸设置","Wallpaper settings")}"${open?"":" hidden"}><div class="wallpaper-info-thumbnail">${imageMarkup}${unavailable}<div class="wallpaper-info-overlay"><h3 title="${h(item.title)}">${h(item.title)}</h3><div class="wallpaper-info-meta">${wallpaperMetadata(item)}</div></div></div></aside>`;
 }
 function wallpaperApplyLabel(state,item) {
   const download=state.wallpaper.download;
@@ -361,19 +356,14 @@ function wallpaperDetailControls(state) {
   const downloadBlock=local?.missing ? wallpaperError("missing-file") :
     !item.officialId ? t("本地壁纸无需下载","Local wallpaper does not need to be downloaded.") :
     local ? t("这张壁纸已在我的壁纸中","This wallpaper is already in My wallpapers.") : hostBlock || transferBlock;
-  const engagement=selectedWallpaperEngagement(state,item);
-  const liked=engagement?.status==="ready" && !engagement.error && engagement.liked;
-  const likeTitle=engagement?.canLike ? liked?t("取消喜欢","Unlike"):t("喜欢","Like") :
-    state.wallpaperAccount.status!=="signed-in" ? t("登录 Lume 后可喜欢壁纸","Sign in to Lume to like wallpapers") :
-    t("喜欢状态暂不可用","Like status is unavailable");
   const settingsOpen=state.wallpaperPanel==="settings";
   const applied=state.wallpaper.displays.some(display=>wallpaperDisplayApplied(display,item));
   const singleDirect=state.wallpaper.displays.length===1 && applied;
   const primary=`<div class="wallpaper-detail-apply-wrap"><button class="wallpaper-apply${applied ? " glass is-cancel" : ""}" ${singleDirect ? `data-wallpaper-action="stop" data-wallpaper-display="${h(state.wallpaper.displays[0].id)}"` : `data-wallpaper-panel="targets" aria-haspopup="menu" aria-expanded="${state.wallpaperPanel==="targets"}" aria-controls="wallpaper-target-menu"`}${applyBlock ? ` title="${h(applyBlock)}"` : ""}${disabled(!canApply)}><span>${wallpaperApplyLabel(state,item)}</span></button>${singleDirect ? "" : wallpaperApplyTargets(state,item,canApply)}</div>`;
   const transferError=download.id===id && download.status==="failed" ? wallpaperError(download.error) : "";
-  const note=transferError || wallpaperNotice(state) || applyBlock || wallpaperEngagementError(engagement?.error);
+  const note=transferError || wallpaperNotice(state) || applyBlock;
   const preview=item.kind==="video" ? `<button class="wallpaper-preview-button" data-wallpaper-action="preview" aria-label="${t("播放预览","Play preview")}" title="${t("播放预览","Play preview")}" aria-pressed="false"${disabled(item.missing || state.wallpaperStatus==="unavailable")}>${wallpaperIcon("play")}</button>` : "";
-  return `<div class="wallpaper-detail-bar glass"><button class="wallpaper-detail-back" data-action="back" aria-label="${t("返回壁纸列表","Back to wallpapers")}" title="${t("返回壁纸列表","Back to wallpapers")}">${wallpaperIcon("back")}</button><div class="wallpaper-detail-info"><h2 class="wallpaper-detail-title" title="${h(item.title)}">${h(item.title)}</h2><div class="wallpaper-detail-meta">${wallpaperMetadata(item)}</div></div><button class="wallpaper-icon-action download" data-wallpaper-action="download" data-wallpaper-id="${h(item.officialId || item.id)}" aria-label="${downloadLabel}" title="${h(downloadBlock || downloadLabel)}"${disabled(downloadBlock)}>${wallpaperIcon("download")}</button><button class="wallpaper-icon-action delete" data-wallpaper-action="remove" data-wallpaper-id="${h(local?.id || "")}" aria-label="${t("从我的壁纸移除","Remove from My wallpapers")}" title="${t("从我的壁纸移除","Remove from My wallpapers")}"${disabled(!local || operationBlock)}>${wallpaperIcon("trash")}</button><button class="wallpaper-icon-action settings" data-wallpaper-panel="settings" aria-label="${t("壁纸设置","Wallpaper settings")}" title="${t("壁纸设置","Wallpaper settings")}" aria-expanded="${settingsOpen}" aria-controls="wallpaper-info-sidebar">${wallpaperIcon("settings")}</button>${item.officialId?`<div class="wallpaper-detail-engagement"><button class="wallpaper-icon-action" data-wallpaper-action="like" data-wallpaper-id="${h(item.officialId)}" aria-pressed="${!!liked}" aria-label="${liked?t("取消喜欢","Unlike"):t("喜欢","Like")}" title="${likeTitle}"${disabled(!canLikeWallpaper(state,item))}>${wallpaperIcon("heart")}</button></div>`:""}<div class="wallpaper-detail-actions">${primary}</div></div>${wallpaperSettings(state,item)}${preview}<div class="wallpaper-detail-notice" role="status">${h(note)}</div>`;
+  return `<div class="wallpaper-detail-bar glass"><button class="wallpaper-detail-back" data-action="back" aria-label="${t("返回壁纸列表","Back to wallpapers")}" title="${t("返回壁纸列表","Back to wallpapers")}">${wallpaperIcon("back")}</button><div class="wallpaper-detail-info"><h2 class="wallpaper-detail-title" title="${h(item.title)}">${h(item.title)}</h2><div class="wallpaper-detail-meta">${wallpaperMetadata(item)}</div></div><button class="wallpaper-icon-action download" data-wallpaper-action="download" data-wallpaper-id="${h(item.officialId || item.id)}" aria-label="${downloadLabel}" title="${h(downloadBlock || downloadLabel)}"${disabled(downloadBlock)}>${wallpaperIcon("download")}</button><button class="wallpaper-icon-action delete" data-wallpaper-action="remove" data-wallpaper-id="${h(local?.id || "")}" aria-label="${t("从我的壁纸移除","Remove from My wallpapers")}" title="${t("从我的壁纸移除","Remove from My wallpapers")}"${disabled(!local || operationBlock)}>${wallpaperIcon("trash")}</button><button class="wallpaper-icon-action settings" data-wallpaper-panel="settings" aria-label="${t("壁纸设置","Wallpaper settings")}" title="${t("壁纸设置","Wallpaper settings")}" aria-expanded="${settingsOpen}" aria-controls="wallpaper-info-sidebar">${wallpaperIcon("settings")}</button><div class="wallpaper-detail-actions">${primary}</div></div>${wallpaperSettings(state,item)}${preview}<div class="wallpaper-detail-notice" role="status">${h(note)}</div>`;
 }
 export function wallpaperDetail(state) {
   const item=selectedWallpaper(state);

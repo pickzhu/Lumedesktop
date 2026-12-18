@@ -367,26 +367,14 @@ void SummonEdgeScenario() {
     const DisplayMonitor secondary{L"DISPLAY2", {-1440, -180, 0, 900}, {-1440, -180, 0, 860}, false};
     const std::vector<DisplayMonitor> monitors{primary, secondary};
     DockSummonEdge edge;
-    edge.Reset(POINT{-500, 859}, monitors, Edge::Bottom);
-    Check(!edge.Move({-400, 899}, monitors, Edge::Bottom), "the occupied physical edge belongs to the taskbar");
-    Check(edge.Move({-400, 859}, monitors, Edge::Bottom) == std::size_t{1},
-          "the work-area boundary above a taskbar selects the negative-coordinate monitor");
-    Check(!edge.Move({10, 856}, monitors, Edge::Bottom), "crossing aligned work-area edges does not resummon");
-    Check(DockSummonEdge::AtEdge({10, 856}, primary, Edge::Bottom) &&
-          !DockSummonEdge::AtEdge({10, 855}, primary, Edge::Bottom) &&
-          !DockSummonEdge::AtEdge({10, 860}, primary, Edge::Bottom),
-          "moving into the taskbar or past the narrow trigger cancels a pending dwell");
-    const DisplayMonitor clearPrimary{primary.device, primary.bounds, primary.bounds, true};
-    const DisplayMonitor clearSecondary{secondary.device, secondary.bounds, secondary.bounds, false};
-    const std::vector<DisplayMonitor> clearMonitors{clearPrimary, clearSecondary};
-    edge.Reset(POINT{-500, 899}, clearMonitors, Edge::Bottom);
-    Check(!edge.Move({-400, 899}, clearMonitors, Edge::Bottom), "starting on a Dock edge does not summon immediately");
-    Check(!edge.Move({-400, 859}, clearMonitors, Edge::Bottom), "an unobstructed side uses the physical screen edge");
-    Check(edge.Move({-400, 899}, clearMonitors, Edge::Bottom) == std::size_t{1},
+    edge.Reset(POINT{-500, 899}, monitors, Edge::Bottom);
+    Check(!edge.Move({-400, 899}, monitors, Edge::Bottom), "starting on a Dock edge does not summon immediately");
+    Check(!edge.Move({-400, 859}, monitors, Edge::Bottom), "the work area boundary is not the physical screen edge");
+    Check(edge.Move({-400, 899}, monitors, Edge::Bottom) == std::size_t{1},
           "entering the bottom physical edge selects the negative-coordinate monitor");
-    Check(!edge.Move({10, 899}, clearMonitors, Edge::Bottom), "crossing aligned bottom edges does not repeatedly summon");
-    Check(!edge.Move({10, 898}, clearMonitors, Edge::Bottom) &&
-          edge.Move({10, 899}, clearMonitors, Edge::Bottom) == std::size_t{0},
+    Check(!edge.Move({10, 899}, monitors, Edge::Bottom), "crossing aligned bottom edges does not repeatedly summon");
+    Check(!edge.Move({10, 898}, monitors, Edge::Bottom) &&
+          edge.Move({10, 899}, monitors, Edge::Bottom) == std::size_t{0},
           "leaving the edge re-arms a new summon on the primary monitor");
 
     const std::vector<DisplayMonitor> primaryOnly{primary};
@@ -402,15 +390,6 @@ void SummonEdgeScenario() {
         edge.Reset(sample.inside, monitors, sample.side);
         Check(edge.Move(sample.atEdge, monitors, sample.side) == std::size_t{1},
               "top, left and right Dock edges respect the selected monitor bounds");
-    }
-    const DisplayMonitor inset{secondary.device, secondary.bounds, {-1400, -140, -40, 860}, false};
-    for (const auto& sample : {EdgeSample{Edge::Top, {-400, -144}, {-400, -140}},
-                               EdgeSample{Edge::Left, {-1404, 300}, {-1400, 300}},
-                               EdgeSample{Edge::Right, {-37, 300}, {-41, 300}}}) {
-        Check(DockSummonEdge::Occupied(inset, sample.side) &&
-              !DockSummonEdge::AtEdge(sample.inside, inset, sample.side) &&
-              DockSummonEdge::AtEdge(sample.atEdge, inset, sample.side),
-              "occupied top, left and right require a point inside the work area");
     }
 }
 void DisplayScenario() {

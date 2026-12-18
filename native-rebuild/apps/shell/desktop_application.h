@@ -3,7 +3,6 @@
 #include "apps/shell/wallpaper_session.h"
 #include "apps/shell/application_settings_session.h"
 #include "apps/shell/update_notification_session.h"
-#include "apps/shell/account_session.h"
 #include "apps/shell/music_session.h"
 #include "apps/shell/music_background_session.h"
 #include "apps/shell/music_provider_account_session.h"
@@ -24,7 +23,7 @@
 #include <string>
 
 namespace lume::shell {
-enum class ManagerPage { Home,Clock,Calendar,Performance,Almanac,Weather,Organizer,Icons,Taskbar,MinimizeAnimation,ApplicationSettings,Account,Music,MusicDesktop,Radial,Dock,TodayTodo,DynamicIsland,Spectrum,Pomodoro,Countdown,Moments,About };
+enum class ManagerPage { Home,Clock,Calendar,Performance,Almanac,Weather,Organizer,Icons,Taskbar,MinimizeAnimation,ApplicationSettings,Music,MusicDesktop,Radial,Dock,TodayTodo,DynamicIsland,Spectrum,Pomodoro,Countdown,Moments,About };
 struct DesktopApplicationOptions {
     // Explicit paths are required. Production resolves them in RunDesktopApplication;
     // same-process verification supplies paths below its own build-artifacts folder.
@@ -51,7 +50,6 @@ struct DesktopApplicationOptions {
     WallpaperSessionOptions wallpaperOptions;
     ApplicationSettingsOptions applicationSettings;
     UpdateNotificationOptions updateNotification;
-    AccountSessionOptions accountOptions;
     MusicSessionOptions music;
     std::string musicPreferencesPath;
     MusicBackgroundSessionOptions musicBackground;
@@ -66,7 +64,6 @@ struct DesktopApplicationOptions {
     // changing their saved preferences or notes document.
     bool radialVisible=true,notesVisible=true,minimizeVisible=true;
     bool startHidden=false;
-    std::wstring initialLoginCallback;
     // Used only when verification=true; production always discovers actual Explorer desktops.
     platform::windows::DesktopIconsRuntime::Discover verificationDesktopIcons;
     platform::windows::TaskbarRuntime::PortFactory verificationTaskbar;

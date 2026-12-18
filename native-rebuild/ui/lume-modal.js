@@ -1,12 +1,8 @@
-import {LUME_LOGO} from "./account.js";
+import {LUME_LOGO} from "./account-art.js";
 import {localizeChinese} from './localization.js';
 
 const copy = {
   "zh-CN": {
-    quotaTitle: "今日下载额度已用尽",
-    quotaGuestTitle: "免费下载额度已用完",
-    quotaGuest: "游客共可免费下载 10 张，注册登录后每天可下载 10 张",
-    login: "登录",
     confirm: "知道了",
     updateTitle: "发现新版本",
     updateVersion: version => `LumeDesktop ${version}`,
@@ -24,10 +20,6 @@ const copy = {
     close: "关闭",
   },
   en: {
-    quotaTitle: "Today's download quota is used up",
-    quotaGuestTitle: "Your free downloads are used up",
-    quotaGuest: "Guests get 10 free downloads in total. Sign up or sign in for 10 downloads every day.",
-    login: "Sign in",
     confirm: "OK",
     updateTitle: "Update available",
     updateVersion: version => `LumeDesktop ${version}`,
@@ -58,7 +50,6 @@ function setText(element, value) {
 }
 
 export function createLumeModalController(document, {
-  onLogin = () => {},
   onUpdateDownload = () => {},
   onUpdateInstall = () => {},
   language = "zh-CN",
@@ -131,42 +122,38 @@ export function createLumeModalController(document, {
 
   function render() {
     const labels = t();
-    const quota = current.kind === "quota";
     const result = current.kind === "result" ? current.result : null;
     const install = current.update?.status === "ready";
     const downloading = current.update?.status === 'downloading',installing=current.update?.status==='installing';
-    const bodyText = quota ? (current.signedIn ? "" : labels.quotaGuest)
-      : result ? (result.kind === "current" ? "" : result.kind === "error" ? labels.updateRetry : labels.updateBlocked)
+    const bodyText = result ? (result.kind === "current" ? "" : result.kind === "error" ? labels.updateRetry : labels.updateBlocked)
       : downloading ? `${labels.updateDownloading} ${current.update.progress}%` : installing ? labels.updateInstalling
       : install ? labels.updateReady : labels.updateBody;
-    setText(title, quota ? (current.signedIn ? labels.quotaTitle : labels.quotaGuestTitle) : result?.kind === "current" ? labels.updateCurrent
+    setText(title, result?.kind === "current" ? labels.updateCurrent
       : result?.kind === "error" ? labels.updateFailed : labels.updateTitle);
-    const versionText = quota ? "" : result ? (["incompatible","disabled"].includes(result.kind) ? result.updateVersion : "")
+    const versionText = result ? (["incompatible","disabled"].includes(result.kind) ? result.updateVersion : "")
       : current.update.version;
     setText(version, versionText ? labels.updateVersion(text(versionText)) : "");
     setText(body, bodyText);
-    setText(primary, quota ? (current.signedIn ? labels.confirm : labels.login)
-      : result ? labels.confirm : install ? labels.install : labels.download);
-    setText(secondary, quota || result ? "" : labels.later);
+    setText(primary, result ? labels.confirm : install ? labels.install : labels.download);
+    setText(secondary, result ? "" : labels.later);
     version.hidden = !versionText;
     body.hidden = !bodyText;
-    secondary.hidden = quota || !!result;
-    primary.disabled = !quota && !!current.busy;
+    secondary.hidden = !!result;
+    primary.disabled = !!current.busy;
     close.setAttribute("aria-label", labels.close);
     close.title = labels.close;
     dialog.lang = copy[language] ? language : "zh-CN";
     dialog.dataset.kind = current.kind;
     if (bodyText) dialog.setAttribute("aria-describedby", body.id);
     else dialog.removeAttribute("aria-describedby");
-    primaryAction = quota ? (current.signedIn ? () => {} : onLogin)
-      : result ? () => {} : install ? onUpdateInstall : onUpdateDownload;
+    primaryAction = result ? () => {} : install ? onUpdateInstall : onUpdateDownload;
   }
 
   function openDialog(next) {
     if (disposed) return false;
     // Network completions and queued results must not interrupt another app or
     // reappear on focus. The settings page retains the update status.
-    if (next.kind !== 'quota' && (document.hidden || !document.hasFocus())) return false;
+    if (document.hidden || !document.hasFocus()) return false;
     const opening = !dialog.open;
     const previous = current;
     ++generation;
@@ -175,8 +162,7 @@ export function createLumeModalController(document, {
     render();
     if (opening) dialog.showModal();
     if (opening || previous?.kind !== current.kind ||
-        previous?.update?.status !== current.update?.status ||
-        previous?.signedIn !== current.signedIn) {
+        previous?.update?.status !== current.update?.status) {
       // Installing restarts the application; do not make Enter accept it by default.
       (current.kind === "update" ? secondary : primary).focus();
     }
@@ -214,7 +200,6 @@ export function createLumeModalController(document, {
     if (!allowAvailabilityPrompt && current?.kind !== 'update') return;
     if(['downloading','installing'].includes(update.status)) {
       if(hiddenTransfer===update.version)return;
-      if(current?.kind==='quota'){pendingUpdate={update:{...update},busy,interrupted:true};return;}
       openDialog({kind:'update',update:{...update},busy:true});return;
     }
     if(update.status==='error'&&current?.kind==='update') {
@@ -249,11 +234,6 @@ export function createLumeModalController(document, {
   }
 
   return {
-    showQuota(signedIn = false) {
-      if (current?.kind === "update")
-        pendingUpdate = {update:{...current.update},busy:current.busy,interrupted:true};
-      return openDialog({kind:"quota",signedIn});
-    },
     showUpdate(update = {}) {
       if (!["available","ready"].includes(update.status) || !text(update.version)) return false;
       return openDialog({kind:"update",update:{...update},busy:false});
@@ -278,9 +258,6 @@ export function createLumeModalController(document, {
       return openDialog({kind:"result",result:{...result}});
     },
     syncUpdate,
-    syncAccount(signedIn) {
-      if (current?.kind === "quota") openDialog({kind:"quota",signedIn});
-    },
     setLanguage(nextLanguage) {
       if (disposed || !copy[nextLanguage]) return;
       language = nextLanguage;

@@ -48,7 +48,7 @@ struct Probe {
         visibleItems=state.value("visibleItems",std::size_t{0});pinnedCount=state.value("pinned",std::size_t{0});
         ++snapshots;
         if(acrylicOnly&&state.value("saved",false)&&state.value("material","")=="acrylic")acrylicSaved=true;
-        if(summonOnly&&state.value("saved",false)&&state.value("summonMode",std::string{})=="shortcut"&&
+        if(summonOnly&&state.value("saved",false)&&state.value("summonMode",std::string{})=="edge"&&
            !state.value("summonEnabled",true))summonFinished=true;
         if(phase==0&&!state.value("saved",false)&&showRunning)initialDefault=true;
         if(phase==2&&!state.value("saved",false)&&!showRunning)reopenedDisabled=true;
@@ -88,9 +88,9 @@ struct Probe {
             if(app->ManagerReady()&&summonFinished){
                 const auto stored=Read(preferences);
                 Check(stored.is_object()&&!stored.value("summonEnabled",true)&&
-                    stored.value("summonMode",std::string{"shortcut"})=="shortcut"&&
+                    stored.value("summonMode",std::string{"shortcut"})=="edge"&&
                     stored.value("summonShortcutCode",1)==0,
-                    "legacy edge mode is persisted as shortcut while preserving its shortcut value");
+                    "edge summon mode survives reopening while its shortcut value is preserved");
                 phase=3;app->Exit();
             }
             return;
@@ -157,7 +157,6 @@ int main(int argc,char** argv){
     options.diagnosticsPath=(root/L"diagnostics.json").u8string();
     options.applicationSettings.preferencesPath=(root/L"application-settings.json").u8string();
     options.wallpaperOptions.root=(root/L"wallpaper").u8string();
-    options.accountOptions.storageDirectory=(root/L"account").u8string();
     options.radial.preferencesPath=(root/L"radial.json").u8string();
     options.radialVisible=options.notesVisible=options.minimizeVisible=false;
     options.dock.preferencesPath=probe.preferences.u8string();
@@ -186,8 +185,11 @@ int main(int argc,char** argv){
         const modes=section.querySelector('[data-dock-summon-mode-row]');
         const hint=section.querySelector('[data-dock-summon-edge-hint]');
         const shortcut=section.querySelector('.dock-summon-shortcut-row');
-        if(modes||hint||!shortcut||!summon||summon.disabled||summon.getAttribute('aria-disabled')==='true')return;
-        if(!clicked&&summon.getAttribute('aria-checked')==='true'&&!shortcut.hidden){
+        const edge=section.querySelector('[data-dock-summon-mode="edge"]');
+        if(!modes||!hint||!shortcut||!summon||summon.disabled||summon.getAttribute('aria-disabled')==='true')return;
+        // The stored edge mode must render as the selected segment with its hint visible.
+        if(hint.hidden||!edge||edge.getAttribute('aria-pressed')!=='true'||!shortcut.hidden)return;
+        if(!clicked&&summon.getAttribute('aria-checked')==='true'){
           clicked=true;summon.click();
         }
       };
@@ -221,7 +223,8 @@ int main(int argc,char** argv){
         return passed?0:1;
     }
     if(probe.summonOnly){
-        Check(result==0&&probe.phase==3&&probe.summonFinished,"legacy edge mode returns to the shortcut-only summon settings");
+        Check(result==0&&probe.phase==3&&probe.summonFinished,
+              "legacy edge mode keeps the screen-edge summon selectable and persists the change");
         Check(!DockWindow()&&!app.ManagerHandle(),"application exit releases Dock and manager windows");
         return passed?0:1;
     }

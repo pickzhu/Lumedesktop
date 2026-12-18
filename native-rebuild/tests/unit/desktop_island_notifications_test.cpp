@@ -121,7 +121,6 @@ int main() try {
     options.diagnosticsPath = (root / L"diagnostics.json").u8string();
     options.applicationSettings.preferencesPath = (root / L"application.json").u8string();
     options.updateNotification.statePath = (root / L"update-notification.json").u8string();
-    options.accountOptions.storageDirectory = (root / L"account").u8string();
     options.wallpaperOptions.root = (root / L"wallpapers").u8string();
     options.musicPreferencesPath = (root / L"music.json").u8string();
     options.musicBackground.root = (root / L"music-background").u8string();

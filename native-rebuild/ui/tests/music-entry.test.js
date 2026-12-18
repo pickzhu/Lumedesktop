@@ -6,7 +6,7 @@ import {dirname,resolve} from 'node:path';
 
 const uiRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 
-test('主应用不再加载内置播放器，只加载桌面音乐组件设置',async()=>{
+test('主应用按需加载音乐运行时，不静态加载音乐视图和控制器',async()=>{
   const source=await readFile(resolve(uiRoot,'app.js'),'utf8');
   for(const module of [
     './music-view.js','./music-online.js','./music-library.js','./music-provider-account.js',
@@ -14,7 +14,7 @@ test('主应用不再加载内置播放器，只加载桌面音乐组件设置',
   ]) {
     assert.doesNotMatch(source,new RegExp(`import\\s+[^;]*from\\s+['"]${module.replace('.','\\.')}`),module);
   }
-  assert.doesNotMatch(source,/music-entry\.js|openMusicPage|musicRuntime\b|musicView\b|musicOnline\b|musicLibrary\b|musicProviderAccount\b|musicPreferences\b|musicBackground\b|musicFontAssetQuery\b|musicFontAssets\b/);
-  assert.match(source,/createMusicDesktop/);
+  assert.match(source,/import\(\s*['"]\.\/music-entry\.js['"]\s*\)/);
+  assert.doesNotMatch(source,/musicView\b|musicOnline\b|musicLibrary\b|musicProviderAccount\b|musicPreferences\b|musicBackground\b|musicFontAssetQuery\b|musicFontAssets\b/);
   assert.doesNotMatch(source,/musicDesktop\.(state|setEnabled|dispose)\b/);
 });

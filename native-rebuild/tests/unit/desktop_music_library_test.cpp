@@ -338,7 +338,6 @@ int RunCase(bool corruptQueue) {
         options.taskbarPaths.payloadRoot = root / "taskbar-payload";
         options.applicationSettings.preferencesPath = (root / "application.json").u8string();
         options.updateNotification.statePath = (root / "updates.json").u8string();
-        options.accountOptions.storageDirectory = (root / "account").u8string();
         options.wallpaperOptions.root = (root / "wallpapers").u8string();
         options.musicPreferencesPath = (root / "music.json").u8string();
         options.musicBackground.root = (root / "music-background").u8string();

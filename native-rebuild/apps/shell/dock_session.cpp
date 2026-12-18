@@ -49,9 +49,7 @@ std::atomic_bool openingNotificationArea = false;
 constexpr UINT IconsUpdated = WM_APP + 0x7b1, RecycleDropped = WM_APP + 0x7b5, SummonedDockDismissed = WM_APP + 0x7b6;
 constexpr UINT EdgeSummonRequested = WM_APP + 0x7b7;
 constexpr UINT_PTR SettleTimer = 0x7b2, PollTimer = 0x7b3, PrepareTimer = 0x7b4;
-constexpr UINT_PTR EdgeSummonTimer = 0x7b8;
 constexpr UINT_PTR MotionTimer = 0x7b9;
-constexpr UINT EdgeSummonDwellMs = 150;
 constexpr int SummonHotkeyId = 0x7b6;
 // LumeWidgetMenu command codes for the Dock menus.
 enum Command : UINT {
@@ -151,18 +149,6 @@ bool CurrentDesktopAcceptsInput() {
     CloseDesktop(input);
     return active;
 }
-bool ExplorerTaskbarAt(POINT point) {
-    const HWND hit = WindowFromPoint(point);
-    const HWND tray = hit ? GetAncestor(hit, GA_ROOT) : nullptr;
-    if (!tray) return false;
-    wchar_t name[32]{};
-    if (!GetClassNameW(tray, name, 32) ||
-        (wcscmp(name, L"Shell_TrayWnd") && wcscmp(name, L"Shell_SecondaryTrayWnd"))) return false;
-    DWORD shellPid = 0, trayPid = 0;
-    GetWindowThreadProcessId(GetShellWindow(), &shellPid);
-    GetWindowThreadProcessId(tray, &trayPid);
-    return shellPid && trayPid == shellPid;
-}
 }  // namespace
 
 struct DockSession::Impl {
@@ -215,7 +201,6 @@ struct DockSession::Impl {
     bool summonCapturing = false, summoned = false, summonHotkeyRegistered = false;
     DockSummonEdge summonEdge;
     std::optional<std::size_t> pendingEdgeSummon;
-    ULONGLONG edgeSummonAt = 0;
     // Cover of the music playing elsewhere, polled at most once a second.
     std::optional<NowPlaying> playing;
     ULONGLONG playingCheckedAt = 0;
@@ -492,10 +477,6 @@ struct DockSession::Impl {
             if (!files.Exists(path)) continue;
             if (files.ReadBounded(path, dock::MaxPreferencesBytes, text) && dock::Decode(text, prefs, pathKey)) {
                 load = path == options.preferencesPath ? "loaded" : "recovered";
-                if (prefs.summonMode == dock::SummonMode::Edge) {
-                    prefs.summonMode = dock::SummonMode::Shortcut;
-                    Save(prefs);
-                }
                 return;
             }
             load = "failed";
@@ -778,8 +759,6 @@ struct DockSession::Impl {
         if (summonMouseHook) { UnhookWindowsHookEx(summonMouseHook); summonMouseHook = nullptr; }
     }
     void CancelEdgeSummon() {
-        if (edgeSummonAt && helper) KillTimer(helper, EdgeSummonTimer);
-        edgeSummonAt = 0;
         pendingEdgeSummon.reset();
     }
     void ResetSummonEdge() {
@@ -836,30 +815,18 @@ struct DockSession::Impl {
         if (gameIdle) Refresh(true);
         RaiseDock(activeSlot, true);
     }
-    void BeginEdgeSummon(bool dwellElapsed) {
-        if (!pendingEdgeSummon) return;
-        if (dwellElapsed && (!edgeSummonAt || GetTickCount64() < edgeSummonAt)) return;
-        if (!dwellElapsed && edgeSummonAt) return;
-        const auto slot = *pendingEdgeSummon;
+    void BeginEdgeSummon() {
+        const auto slot = std::exchange(pendingEdgeSummon, std::nullopt);
+        if (!slot || !WantsEdgeSummon() || *slot >= projected.size()) return;
+        for (const auto button : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2})
+            if (GetAsyncKeyState(button) < 0) return;
+        // A crossing into an adjacent screen can pass its neighbor's last
+        // pixel. The cursor must still be on the candidate monitor here.
         POINT cursor{};
-        if (!WantsEdgeSummon() || slot >= projected.size() ||
-            !GetCursorPos(&cursor) || !DockSummonEdge::AtEdge(cursor, projected[slot], prefs.edge) ||
-            !CurrentDesktopAcceptsInput() || ExplorerTaskbarAt(cursor) ||
-            (summoned && docks[summonedSlot]->IsTemporarilySummoned())) {
-            CancelEdgeSummon();
-            return;
-        }
-        for (const auto button : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
-            if (GetAsyncKeyState(button) < 0) { CancelEdgeSummon(); return; }
-        }
-        if (!dwellElapsed && DockSummonEdge::Occupied(projected[slot], prefs.edge)) {
-            edgeSummonAt = GetTickCount64() + EdgeSummonDwellMs;
-            if (!SetTimer(helper, EdgeSummonTimer, EdgeSummonDwellMs, nullptr)) CancelEdgeSummon();
-            return;
-        }
-        CancelEdgeSummon();
+        if (!GetCursorPos(&cursor) || !PtInRect(&projected[*slot].bounds, cursor) || !CurrentDesktopAcceptsInput()) return;
+        if (summoned && docks[summonedSlot]->IsTemporarilySummoned()) return;
         summoned = false;
-        RaiseDock(slot, false);
+        RaiseDock(*slot, false);
     }
     bool HitSummonedDock(POINT point) const {
         // The icon window includes transparent room for enlarged icons. Use
@@ -876,10 +843,6 @@ struct DockSession::Impl {
         if (code == HC_ACTION && self && self->helper) {
             const auto& mouse = *reinterpret_cast<const MSLLHOOKSTRUCT*>(data);
             if (message == WM_MOUSEMOVE && self->WantsEdgeSummon()) {
-                if (const auto slot = self->pendingEdgeSummon;
-                    slot && (*slot >= self->projected.size() ||
-                        !DockSummonEdge::AtEdge(mouse.pt, self->projected[*slot], self->prefs.edge)))
-                    self->CancelEdgeSummon();
                 const auto slot = self->summonEdge.Move(mouse.pt, self->projected, self->prefs.edge);
                 if (slot && !self->pendingEdgeSummon &&
                     (!self->summoned || !self->docks[self->summonedSlot]->IsTemporarilySummoned()) &&
@@ -967,8 +930,7 @@ struct DockSession::Impl {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
         }
         if (self && message == WM_HOTKEY && w == SummonHotkeyId) { self->BeginShortcutSummon(); return 0; }
-        if (self && message == EdgeSummonRequested) { self->BeginEdgeSummon(false); return 0; }
-        if (self && message == WM_TIMER && w == EdgeSummonTimer) { self->BeginEdgeSummon(true); return 0; }
+        if (self && message == EdgeSummonRequested) { self->BeginEdgeSummon(); return 0; }
         if (self && message == SummonedDockDismissed) { self->EndSummon(); return 0; }
         if (self && message == DockShellMenuResultMessage) {
             if (l >= 0 && l <= static_cast<LPARAM>(DockShellMenuAction::Reveal))

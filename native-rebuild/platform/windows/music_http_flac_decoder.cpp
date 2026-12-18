@@ -20,9 +20,13 @@ namespace lume::music {
 using Microsoft::WRL::ComPtr;
 struct HttpFlacDecoder::Impl {
     ComPtr<IStream> stream;
+    HANDLE file = INVALID_HANDLE_VALUE;
     drflac* decoder = nullptr;
     bool failed = false;
-    ~Impl() { if (decoder) drflac_close(decoder); }
+    ~Impl() {
+        if (decoder) drflac_close(decoder);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    }
     static size_t ReadBytes(void* context, void* data, size_t count) {
         auto& self = *static_cast<Impl*>(context);
         ULONG read = 0;
@@ -60,13 +64,62 @@ struct HttpFlacDecoder::Impl {
         *position = static_cast<drflac_int64>(current.QuadPart);
         return DRFLAC_TRUE;
     }
+
+    // Local files: Media Foundation's FLAC decoder never returns from a read
+    // after a backward seek, so staged cache files are decoded here as well.
+    static size_t ReadFileBytes(void* context, void* data, size_t count) {
+        auto& self = *static_cast<Impl*>(context);
+        if (self.file == INVALID_HANDLE_VALUE || count > std::numeric_limits<DWORD>::max()) {
+            self.failed = true;
+            return 0;
+        }
+        DWORD read = 0;
+        if (!ReadFile(self.file, data, static_cast<DWORD>(count), &read, nullptr)) {
+            self.failed = true;
+            return 0;
+        }
+        return read;
+    }
+    static drflac_bool32 SeekFileBytes(void* context, int offset, drflac_seek_origin origin) {
+        auto& self = *static_cast<Impl*>(context);
+        LARGE_INTEGER move{};
+        move.QuadPart = offset;
+        const auto method = origin == DRFLAC_SEEK_SET ? FILE_BEGIN :
+            origin == DRFLAC_SEEK_CUR ? FILE_CURRENT : FILE_END;
+        if (self.file == INVALID_HANDLE_VALUE || !SetFilePointerEx(self.file, move, nullptr, method)) {
+            self.failed = true;
+            return DRFLAC_FALSE;
+        }
+        return DRFLAC_TRUE;
+    }
+    static drflac_bool32 TellFile(void* context, drflac_int64* position) {
+        auto& self = *static_cast<Impl*>(context);
+        ULARGE_INTEGER current{};
+        LARGE_INTEGER zero{}, moved{};
+        if (self.file == INVALID_HANDLE_VALUE || !SetFilePointerEx(self.file, zero, &moved, FILE_CURRENT)) {
+            self.failed = true;
+            return DRFLAC_FALSE;
+        }
+        current.QuadPart = static_cast<ULONGLONG>(moved.QuadPart);
+        *position = static_cast<drflac_int64>(current.QuadPart);
+        return DRFLAC_TRUE;
+    }
 };
 
 HttpFlacDecoder::HttpFlacDecoder() : impl_(std::make_unique<Impl>()) {}
 HttpFlacDecoder::~HttpFlacDecoder() = default;
 bool HttpFlacDecoder::Open(const std::wstring& url) {
-    if (impl_->decoder || FAILED(CreateMusicHttpFlacStream(url, &impl_->stream))) return false;
-    impl_->decoder = drflac_open(Impl::ReadBytes, Impl::SeekBytes, Impl::Tell, impl_.get(), nullptr);
+    if (impl_->decoder) return false;
+    const bool remote = url.rfind(L"http://", 0) == 0 || url.rfind(L"https://", 0) == 0;
+    if (remote) {
+        if (FAILED(CreateMusicHttpFlacStream(url, &impl_->stream))) return false;
+        impl_->decoder = drflac_open(Impl::ReadBytes, Impl::SeekBytes, Impl::Tell, impl_.get(), nullptr);
+    } else {
+        impl_->file = CreateFileW(url.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (impl_->file == INVALID_HANDLE_VALUE) return false;
+        impl_->decoder = drflac_open(Impl::ReadFileBytes, Impl::SeekFileBytes, Impl::TellFile, impl_.get(), nullptr);
+    }
     const auto* decoder = impl_->decoder;
     return decoder && !impl_->failed && decoder->channels > 0 && decoder->channels <= 8 &&
         decoder->sampleRate >= 8000 && decoder->sampleRate <= 192000 &&

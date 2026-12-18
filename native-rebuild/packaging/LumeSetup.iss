@@ -146,12 +146,6 @@ Source: "{#SourceDir}\ui-integrity.stamp"; DestDir: "{app}"; Flags: ignoreversio
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："
 
-[Registry]
-Root: HKLM; Subkey: "Software\Classes\lume"; ValueType: string; ValueName: ""; ValueData: "URL:Lume"
-Root: HKLM; Subkey: "Software\Classes\lume"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
-Root: HKLM; Subkey: "Software\Classes\lume\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\LumeShell.exe,0"
-Root: HKLM; Subkey: "Software\Classes\lume\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\LumeShell.exe"" --login-callback ""%1"""
-
 [UninstallDelete]
 ; Hook DLLs moved aside during an update while another process still had them loaded.
 Type: files; Name: "{app}\LumeMinimizeHook*.dll.*.old"
@@ -224,7 +218,6 @@ procedure PrepareInstalledLume;
 begin
   InstallPreparedForLaunch := False;
   VerifyAllInstalledUi;
-  RemoveRetiredMusicRuntime;
   RegisterSignedNotificationIdentity;
   InstallPreparedForLaunch := True;
 end;

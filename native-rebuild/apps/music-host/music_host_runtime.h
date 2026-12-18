@@ -3,6 +3,7 @@
 #include "core/music/audio_engine.h"
 #include "core/music/music_host_protocol.h"
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,6 +29,8 @@ private:
     bool closed_ = false;
     double volume_ = 1.0;
     bool muted_ = false;
+    // Paces the diagnostic trace written next to the shell's own log.
+    std::chrono::steady_clock::time_point lastTrace_{};
 };
 
 }  // namespace lume::music

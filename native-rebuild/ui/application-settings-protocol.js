@@ -15,17 +15,6 @@ const validPerformanceSettings = (value) => exact(value, performanceSettingsKeys
   ["per-display", "all"].includes(value.displayPausePolicy) &&
   ["foreground", "all", "grid"].includes(value.algorithm);
 
-export function validAccountName(value) {
-  return text(value, 64) && [...value.trim()].length >= 2 && [...value].length <= 32;
-}
-
-export function validAccountCommand(action, fields) {
-  if (action === "updateName")
-    return exact(fields, ["value"]) && validAccountName(fields.value);
-  return ["snapshot", "retryRestore", "login", "cancelLogin", "logout", "refresh", "chooseAvatar"].includes(action) &&
-    exact(fields, []);
-}
-
 export function validApplicationSettingsCommand(action, fields) {
   if (action === "performanceSettings")
     return exact(fields, ["value"]) && validPerformanceSettings(fields.value);
@@ -44,24 +33,6 @@ export function validApplicationSettingsCommand(action, fields) {
     return exact(fields, ["value"]) && typeof fields.value === "boolean";
   return ["snapshot", "checkUpdate", "downloadUpdate", "installUpdate",
     "chooseWallpaperDirectory", "chooseDataDirectory", "chooseGame"].includes(action) && exact(fields, []);
-}
-
-function validAvatar(value) {
-  return typeof value === "string" && (value === "" ||
-    (value.length <= 2_796_244 &&
-      /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)));
-}
-
-export function validAccountState(message) {
-  if (!exact(message, ["version", "type", "revision", "status", "busy", "error", "profile"]) ||
-    message.version !== 1 || message.type !== "account-state" || !integer(message.revision) ||
-    !["signed-out", "restoring", "authorizing", "signed-in"].includes(message.status) ||
-    typeof message.busy !== "boolean" || !errorCode(message.error)) return false;
-  if (message.status !== "signed-in") return message.profile === null;
-  const p = message.profile;
-  return exact(p, ["id", "displayName", "avatarUrl", "vip", "vipExpiresAt"]) &&
-    text(p.id, 512) && p.id.length > 0 && text(p.displayName, 256) &&
-    validAvatar(p.avatarUrl) && typeof p.vip === "boolean" && text(p.vipExpiresAt, 64);
 }
 
 export function validApplicationSettingsState(message) {

@@ -8,8 +8,10 @@
 struct IMFSample;
 
 namespace lume::music {
-// Only HTTP FLAC uses this decoder. Frame numbers come from the FLAC stream,
-// avoiding estimated timestamps when the Windows decoder seeks over HTTP.
+// FLAC decoding for every source that is not a bare Media Foundation URL:
+// HTTP streams (frame numbers come from the stream, avoiding estimated
+// timestamps when the Windows decoder seeks over HTTP) and local files, whose
+// staged cache copies the Windows FLAC decoder hangs on after a backward seek.
 class HttpFlacDecoder {
 public:
     HttpFlacDecoder();

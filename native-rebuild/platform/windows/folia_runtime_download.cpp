@@ -596,43 +596,11 @@ void RemoveRetiredFoliaCache(const fs::path& dataRoot) noexcept {
     } catch (...) {}
 }
 void RemoveRetiredBundledFoliaRuntime(const fs::path& installRoot) noexcept {
-    try {
-        CleanupDirectoryGuard root;
-        if (root.Open(installRoot) != CleanupDirectory::Opened) return;
-        Handle shell(Open(installRoot / L"LumeShell.exe"));
-        if (shell.value == INVALID_HANDLE_VALUE) return;
-        const auto descriptor = Describe(installRoot);
-        // Elevated setup may only consume release inventories known to Lume.
-        // The per-user cache has separate cleanup under the desktop user's token.
-        constexpr std::string_view releasedRuntimeIds[]{
-            "af56c6dd35ffb959b6262b42f83ea0862a4cf82ee071779333d0b60a188d3b81",
-            "b6e51787a51748b4c4743a0d44774fa371c8af5506a2efcce75a04f169ee09ea",
-            "d7df54646b5235a44192d3b2f357b1a53c5bce52681809a044cd8fab580fbb4c",
-            "93bf424880f6bb238ee80abcabbe503996270002ba02cd96db305010f0cfffd4",
-            "edd7764ea574be51d41df704d19e85061eb83465023a963ffd89ec01eb16f9b3",
-            "ea8bd3bc7e59d4d588bcb889cb04927d3ad9e1881a115235a7d0b69e7c4fd1a0",
-            "fedc0a3ed1ac4f5c336ad37b32448707a1c4bce7f44ce7562fce19dff93a0e00",
-        };
-        if (std::find(std::begin(releasedRuntimeIds), std::end(releasedRuntimeIds), descriptor.id) ==
-            std::end(releasedRuntimeIds)) return;
-        const auto bundled = installRoot / L"music-runtime";
-        const auto attributes = GetFileAttributesW(Native(bundled).c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES) {
-            if (GetLastError() != ERROR_FILE_NOT_FOUND) return;
-        } else {
-            if (!RemoveCacheInventory(bundled, descriptor.id)) return;
-            if (Directories(bundled, false)) RemoveDirectoryW(Native(bundled).c_str());
-        }
-        const auto host = installRoot / L"LumeMusicHost.exe";
-        // Main public 1.1.6 and the latest local testing 1.1.7.
-        RemoveCacheFile(host, "6b34e449c4a497ddf29b36b0405465176b41082e272cd5071d706cb3a8f5b6e8", 486792);
-        RemoveCacheFile(host, "86556d5eece3296532d897e5299f7d87c35c4e235de1ef8a31c1b8c58d4e6e8e", 476160);
-        const auto descriptorPath = installRoot / L"music-runtime.json";
-        const auto descriptorBytes = ReadSmall(descriptorPath, 16384);
-        Hash descriptorHash;
-        descriptorHash.Add(descriptorBytes.data(), descriptorBytes.size());
-        RemoveCacheFile(descriptorPath, descriptorHash.Finish(), descriptorBytes.size());
-    } catch (...) {}
+    // The bundled Folia music runtime is a shipping payload again: online
+    // playback, provider logins (QQ/NetEase/Kugou/QiShui) and the audio host
+    // all need it, so the 1.1.7 retire pass must never delete it. The symbol is
+    // kept so setup-shutdown and the installer keep a stable entry point.
+    (void)installRoot;
 }
 fs::path EnsureFoliaRuntime(const fs::path& executable, const fs::path& accounts, const Cancelled& cancelled,
                            const std::function<void(std::string_view)>& phase) {

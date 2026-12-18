@@ -25,6 +25,7 @@ public:
     bool SetVolume(double volume) override;
     bool SetMuted(bool muted) override;
     AudioAnalysis Analysis() const override;
+    EngineDiagnostics Diagnostics() const override;
 
 private:
     struct Impl;
