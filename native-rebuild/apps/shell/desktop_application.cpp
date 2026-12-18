@@ -32,6 +32,9 @@
 #include "platform/windows/music_login_diagnosis.h"
 #include "platform/windows/music_score_source.h"
 #include "platform/windows/music_metadata.h"
+#include "platform/windows/music_cache_meta.h"
+#include "platform/windows/music_cache_sync.h"
+#include "platform/windows/music_online_cache.h"
 #include "platform/windows/wallpaper/media_server.h"
 #include "apps/shell/notes_session.h"
 #include "core/settings/json_settings_codec.h"
@@ -736,7 +739,24 @@ struct DesktopApplication::State {
             return musicOnline.ResolveAudioSource(track,quality,cancelled);
         };
         if(!value.readOnlineLyrics)value.readOnlineLyrics=[this](const auto& track,const auto& cancelled){
-            return musicOnline.LoadLyrics(track,cancelled);
+            // The timeline is kept beside the audio once it has been seen, so a repeat
+            // play or a restart does not depend on the provider answering again.
+            const auto cached=music::CachedLyrics(track.id);
+            if(!cached.empty()){
+                auto local=music::ParseLrc(cached,track.duration);
+                if(local.error.empty()&&!local.lines.empty())return local;
+            }
+            auto remote=musicOnline.LoadLyrics(track,cancelled);
+            if(remote.error.empty()&&!remote.lines.empty()){
+                const auto lrc=music::EncodeCachedLyrics(remote.lines);
+                if(!lrc.empty()&&music::StoreCachedLyrics(track.id,lrc)){
+                    const auto separator=track.id.find(':');
+                    if(separator!=std::string::npos&&separator>0){
+                        platform::EmbedOnlineAudioMeta(track.id.substr(0,separator),track.id);
+                    }
+                }
+            }
+            return remote;
         };
         // Imported NAS tracks keep their lyrics and audio behind the account session.
         if(!value.resolveLocalSource)value.resolveLocalSource=[this](const auto& track,const auto& cancelled){
@@ -934,7 +954,13 @@ struct DesktopApplication::State {
     // 播放条与队列只渲染 http(s) 封面，而导入曲目的封面是宿主侧 token，
     // 取封面要读文件或联网，所以放到后台线程解析成回环地址；编码页面状态时只查缓存。
     std::string MusicArtworkUrl(const music::Track& track){
-        if(track.artwork.rfind("music-artwork:",0)!=0)return track.artwork;
+        const bool online=track.source.empty()||track.source.rfind("online:",0)==0;
+        const bool token=track.artwork.rfind("music-artwork:",0)==0;
+        if(!token&&!online)return track.artwork;
+        // A streamed track keeps its sleeve in the metadata cache beside the audio;
+        // serve that copy from the loopback server so the panel and the island no
+        // longer depend on the provider CDN. Without one the CDN URL still works.
+        if(online&&!token&&!music::HasCachedCover(track.id))return track.artwork;
         if(track.id.empty()||track.id.size()>96)return {};
         const auto key=track.artwork+"\n"+track.source;
         {
@@ -948,7 +974,11 @@ struct DesktopApplication::State {
     }
     std::vector<std::uint8_t> MusicArtworkBytes(const music::Track& track){
         if(track.source.rfind("synology://",0)==0)return musicNas.Artwork(track,[]{return false;});
-        if(track.source.empty()||track.source.size()>4096)return {};
+        if(track.source.empty()||track.source.rfind("online:",0)==0){
+            const auto png=music::CachedCoverBytes(track.id);
+            return {png.begin(),png.end()};
+        }
+        if(track.source.size()>4096)return {};
         const auto png=music::ReadMusicMetadata(Wide(track.source)).artworkPng;
         return {png.begin(),png.end()};
     }
@@ -1158,6 +1188,11 @@ struct DesktopApplication::State {
             lifecycle.Add({"music-nas",108,[this]{*artworkAlive=true;if(!options.musicLibrary.root.empty())musicNas.Start();},
                 [this]{*artworkAlive=false;musicNas.Shutdown();return true;},[this]{return false;}});
             lifecycle.Add({"music-artwork",109,[this]{StartMusicArtwork();},[this]{StopMusicArtwork();return true;},{}});
+            // Collects the cached copies into the folder named in music-cache-sync.json.
+            lifecycle.Add({"music-sync",110,[this]{platform::StartMusicCacheSync();},[this]{platform::StopMusicCacheSync();return true;},{}});
+            // One repair pass over the copies already cached: older builds wrote FLAC
+            // covers in the wrong byte order, which hides tags and art in Explorer.
+            lifecycle.Add({"music-tags",111,[this]{platform::RepairOnlineAudioCacheTags();},[this]{return true;},{}});
             lifecycle.Add({"music-fonts",80,{},stop(musicFonts),{}});
             lifecycle.Add({"music-save-queue",90,{},[this]{musicLibraryCoordinator.SaveQueue(music.Snapshot());return true;},{}});
             lifecycle.Add({"music",100,{},stop(music),[this]{return music.HasWork();}});

@@ -28,9 +28,12 @@ add_library(lume-music-library STATIC
   apps/shell/music_library_session.cpp
   apps/shell/music_library_worker.cpp
   apps/shell/music_nas_session.cpp
+  platform/windows/music_cache_meta.cpp
+  platform/windows/music_cache_sync.cpp
   platform/windows/music_metadata.cpp
   platform/windows/music_nas_client.cpp
   platform/windows/music_remote_cache.cpp
+  platform/windows/music_tag_writer.cpp
 )
 target_include_directories(lume-music-library PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lume-music-library PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

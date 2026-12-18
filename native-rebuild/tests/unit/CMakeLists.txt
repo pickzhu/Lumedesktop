@@ -168,6 +168,18 @@ target_compile_definitions(lume-music-lyrics-test PRIVATE UNICODE _UNICODE WIN32
 lume_enable_native_warnings(lume-music-lyrics-test)
 add_test(NAME lume-music-lyrics-test COMMAND lume-music-lyrics-test)
 
+add_executable(lume-music-cache-meta-test music_cache_meta_test.cpp)
+target_link_libraries(lume-music-cache-meta-test PRIVATE lume-music-library)
+target_compile_definitions(lume-music-cache-meta-test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+lume_enable_native_warnings(lume-music-cache-meta-test)
+add_test(NAME lume-music-cache-meta-test COMMAND lume-music-cache-meta-test)
+
+add_executable(lume-music-cache-sync-test music_cache_sync_test.cpp)
+target_link_libraries(lume-music-cache-sync-test PRIVATE lume-music-library)
+target_compile_definitions(lume-music-cache-sync-test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+lume_enable_native_warnings(lume-music-cache-sync-test)
+add_test(NAME lume-music-cache-sync-test COMMAND lume-music-cache-sync-test)
+
 foreach(probe IN ITEMS library library_session library_worker library_protocol metadata online_lyrics online_provider online_session desktop_controls desktop_session provider_credential_lease)
   add_executable(lume-music-${probe}-test music_${probe}_test.cpp)
   target_compile_definitions(lume-music-${probe}-test PRIVATE

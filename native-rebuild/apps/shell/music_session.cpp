@@ -1058,7 +1058,9 @@ private:
             }
             // A platform track streams from its CDN on every play. Keep the bytes that
             // were actually listened to, per track and per quality, so the next play of
-            // the same song opens the file instead of downloading it again.
+            // the same song opens the file instead of downloading it again. The tags,
+            // sleeve and timeline are stored beside it as well, which is what lets the
+            // sleeve and the lyrics survive a restart or an unreachable CDN.
             {
                 const auto provider = TrackProvider(*target.current);
                 // The requested level is the stable key: the provider reports its own
@@ -1072,9 +1074,20 @@ private:
                 } else {
                     lume::platform::windows::diag::Log("music", "online cache miss " + std::string(provider) +
                         "|" + target.current->id + "|" + quality);
-                    platform::CacheOnlineAudio(provider, target.current->id, target.current->title,
-                        quality, source.url);
                 }
+                // Enqueued on a hit too: that is what completes an entry written before
+                // the sleeve or the timeline was known.
+                platform::OnlineAudioRequest request;
+                request.provider = std::string(provider);
+                request.trackId = target.current->id;
+                request.title = target.current->title;
+                request.artist = target.current->artist;
+                request.album = target.current->album;
+                request.duration = target.current->duration;
+                request.quality = quality;
+                request.url = cached.empty() ? source.url : "";
+                request.artworkUrl = target.current->artwork;
+                platform::CacheOnlineAudio(request);
             }
         }
         if (source.url.empty() || source.url.size() > 4096 || source.url.rfind("online:", 0) == 0 ||

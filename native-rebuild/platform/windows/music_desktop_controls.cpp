@@ -1,6 +1,7 @@
 #include "platform/windows/music_desktop_controls.h"
 #include "platform/windows/widget_ui/window_layer_policy.h"
 #include "platform/windows/music_metadata.h"
+#include "platform/windows/music_cache_meta.h"
 #include "platform/windows/music_provider_http.h"
 #include "platform/windows/widget_ui/direct_write_tooltip.h"
 
@@ -187,6 +188,12 @@ std::vector<BYTE> FetchCover(const music::Track& track, const music::auth::Cance
             try { return fallback(track); } catch (...) { return {}; }
         }
         return {};
+    }
+    // A streamed track keeps its sleeve beside the audio copy, so the island, the
+    // media popup and the notification show it without touching the provider CDN.
+    if (!track.id.empty() && (track.source.empty() || track.source.rfind("online:", 0) == 0)) {
+        const auto png = music::CachedCoverBytes(track.id);
+        if (!png.empty()) return {png.begin(), png.end()};
     }
     if (!music::auth::PublicImageUrl(url) || url.empty()) return {};
     music::auth::Provider provider;
